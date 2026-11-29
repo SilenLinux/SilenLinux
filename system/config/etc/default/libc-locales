@@ -1,0 +1,3 @@
+# Silen Linux locale configuration
+# Uncomment the locales you want to support.
+en_US.UTF-8 UTF-8

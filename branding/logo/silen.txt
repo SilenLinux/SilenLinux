@@ -1,0 +1,9 @@
+Silen Linux
+-----------
+
+Reliable by default. Powerful when you want it.
+
+Base: Void Linux
+Init: runit
+Package manager: XBPS
+Architecture: x86_64
