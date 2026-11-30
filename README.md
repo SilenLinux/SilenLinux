@@ -20,10 +20,9 @@ until shutdown. A UEFI system with Secure Boot disabled is required.
 | Component | Details |
 | --- | --- |
 | Base | Fedora Linux 45, x86_64 |
-| Desktop | InstantWM 0.9.0, native Wayland with XWayland |
-| Login | SDDM with live autologin |
-| Boot | UEFI, GRUB, and the Silen Plymouth splash |
-| Init and services | systemd, NetworkManager, systemd-resolved, PipeWire |
+| Desktop | InstantWM 0.9.0 |
+| Login | SDDM |
+| Boot | UEFI, GRUB|
 | Packages | RPM and DNF5 |
 | Live account | `silen` / `silen`, with `sudo` access |
 | Installer | Silen Qt installer using Fedora 45 package repositories |
@@ -85,15 +84,6 @@ includes the bootable ISO and its SHA256 checksum. It requires x86_64 UEFI with
 Secure Boot off. The current Wayland and installer tree is built from source
 using the instructions below.
 
-## Build
-
-```bash
-./builder/build.sh
-```
-
-Each successful compose publishes an ISO, SHA256SUMS, a package manifest, and an
-initramfs inventory together under `builder/output/`. The host must run Fedora
-45 x86_64 and have the documented build dependencies installed.
 
 See [building](docs/building.md), [architecture](docs/architecture.md), and
 [package selection](docs/packages.md). Installer development and lightweight
