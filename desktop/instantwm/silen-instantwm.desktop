@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Silen InstantWM
+Comment=Silen Linux live desktop
+Type=Application
+Exec=/usr/bin/silen-instantwm
+TryExec=/usr/bin/instantwm
+DesktopNames=instantwm

@@ -2,52 +2,25 @@
 
 Reliable by default. Powerful when you want it.
 
-## Project Identity
+Silen Linux is a lightweight x86_64 UEFI live system built from Fedora Linux 45 RPMs. It starts an InstantWM desktop through LightDM. Changes made in the live session last until shutdown.
 
-- **Project:** Silen Linux
-- **Motto:** "Reliable by default. Powerful when you want it."
-- **Base distribution:** Void Linux
-- **Architecture:** x86_64
-- **Init system:** runit
-- **Package manager:** XBPS
-- **ISO builder:** void-mklive
+The [first Fedora-based live release](https://github.com/SilenLinux/SilenLinux/releases/tag/fedora-45-live-20261130) includes the bootable ISO and its SHA256 checksum. It requires x86_64 UEFI with Secure Boot off.
 
-Silen is intended to become an independent Linux distribution built on top of Void Linux.
+| Action | Shortcut or command |
+| --- | --- |
+| Find and launch an application | Super+D |
+| Open a terminal | Super+Return |
+| Browse files | Super+E |
+| Open Firefox | Super+B |
+| Configure Wi-Fi | `nmtui` |
+| Show system information | `fastfetch` |
 
-## Project Structure
+The public live account and password are both `silen`. The account can run `sudo`. DNF manages packages.
 
-- `builder/`       ISO build infrastructure (build script, configs, void-mklive)
-- `packages/`      Silen package definitions
-- `repository/`    Silen XBPS repositories
-- `system/`        Base system configuration
-- `desktop/`       Desktop environment and applications
-- `live/`          Live ISO configuration and branding
-- `branding/`      Visual identity and assets
-- `docs/`          Documentation
-- `scripts/`       Development scripts
-- `installer/`     Installer (intentionally untouched in this foundation)
-
-## Building the ISO
-
-The build must be run on **Void Linux** as **root**.
+## Build
 
 ```bash
-sudo ./builder/build.sh
+./builder/build.sh
 ```
 
-The generated ISO is placed in `builder/output/`.
-
-See `docs/building.md` for detailed build instructions, dependency
-requirements, and how to change the package selection.
-
-## Out of Scope
-
-The following are intentionally NOT implemented in this foundation:
-
-- Graphical installer, Qt installer, C++ installer backend
-- Installation scripts, disk partitioning, user creation during installation
-- Post-installation scripts, automatic installation to hard drive
-- Cres package manager or any custom package manager
-- Custom kernel, custom init system, custom bootloader
-
-The `installer/` directory remains untouched.
+Each successful compose publishes an ISO, SHA256SUMS, a package manifest, and an initramfs inventory together under `builder/output/`. See [building](docs/building.md), [architecture](docs/architecture.md), and [package selection](docs/packages.md).

@@ -1,0 +1,6 @@
+#!/bin/sh
+export XDG_CURRENT_DESKTOP=instantwm TERMINAL=xterm BROWSER=firefox INSTANTWM_AUTOSTART=0
+dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP
+feh --no-fehbg --bg-max /usr/share/plymouth/themes/silen/splash.png
+/usr/libexec/polkit-mate-authentication-agent-1 &
+exec /usr/bin/instantwm --backend x11

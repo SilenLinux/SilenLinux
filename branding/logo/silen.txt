@@ -3,7 +3,7 @@ Silen Linux
 
 Reliable by default. Powerful when you want it.
 
-Base: Void Linux
-Init: runit
-Package manager: XBPS
+Base: Fedora Linux 45
+Init: systemd
+Package manager: DNF5
 Architecture: x86_64

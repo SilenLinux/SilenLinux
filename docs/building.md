@@ -1,113 +1,34 @@
-# Building the Silen Linux ISO
+# Build and validate
 
-## Prerequisites
-
-The build must be run on **Void Linux** as **root**. void-mklive relies on
-XBPS and chroot operations that require root privileges.
-
-### Required packages
-
-On Void Linux, install these packages before building:
+On Fedora 45 x86_64, run the entry point as a regular user with sudo access. A first build needs access to Fedora mirrors and the official instantOS release archives.
 
 ```bash
-xbps-install -Su xbps mksquashfs-tools xorriso syslinux grub \
-    efi-efivarfs dosfstools
+./builder/build.sh
 ```
 
-Additional build dependencies may be needed depending on your host system.
-See void-mklive's README for the complete dependency list.
+Host packages used by the compose include dnf5, fedora-repos, fedora-gpg-keys, rpm-build, redhat-rpm-config, curl, bubblewrap, util-linux, erofs-utils, grub2-tools-extra, grub2-efi-x64-modules, mtools, and xorriso. Validation uses qemu-system-x86, edk2-ovmf, python3-pexpect and python3-pillow. The host needs sufficient free space for the downloaded RPMs, the unpacked root, and the completed ISO.
 
-### Dependency check
+The builder verifies its inputs and runs the RPM build as the invoking user. DNF installs the Fedora packages with signature checking inside an offline bubblewrap namespace. Its only writable host mount is the newly allocated compose directory. The namespace receives a synthetic /dev, private /proc, and an empty /sys. It has no host EFI variables, physical block devices or systemd sockets. The image-building phase uses regular files for the live root, FAT boot image and ISO. Namespace mounts expire when the process exits. Cleanup checks the specific work mount for nested mounts.
 
-The build script (`builder/build.sh`) performs a dependency check before
-starting and will abort if any required tool is missing.
+Fedora's Lorax/livemedia-creator supports Kickstart-driven Anaconda installs into an image. Silen instead uses DNF5 installroot and Fedora's dracut-live format to compose its live tree directly. This keeps the build free of virtual machines, Anaconda installations, loop mounts and partitioning. [Lorax](https://weldr.io/lorax/livemedia-creator.html) · [DNF5 installroot](https://dnf5.readthedocs.io/en/latest/misc/installroot.7.html)
 
-## Build Command
-
-From the project root directory:
+Each successful compose is published in a timestamped directory under `builder/output`. From that directory, verify the image and run the test.
 
 ```bash
-# Run as root
-sudo ./builder/build.sh
+sha256sum -c SHA256SUMS
+../../../scripts/test-uefi.py Silen-Linux-45-x86_64.iso
+../../../scripts/test-uefi.py --diagnostics Silen-Linux-45-x86_64.iso
 ```
 
-The script supports running from any working directory -- it resolves all
-paths relative to its own location.
+The test starts OVMF with a disposable variable store, a read-only CD, a virtual NIC, and no hard disk. A virtual firmware credential enables a serial login for the test. The script signs in using the public live account, inspects the graphical session and sends virtual keyboard events to exercise its shortcuts. The diagnostics test selects the second GRUB entry and captures kernel and initramfs messages with Plymouth disabled. Both tests check for a guest-initiated poweroff. Evidence is saved under `builder/output/uefi-*/`.
 
-### Passing additional mklive options
+## Update the inputs
 
-Additional options after `--` are passed directly to void-mklive's
-`mklive.sh`:
+After editing `builder/config/packages.conf`, resolve it against the official release metadata and review the resulting lock before rebuilding. The Python bindings for libdnf5 are required for this maintenance step. A successful resolution writes SHA256 sums obtained directly from the repository metadata.
 
 ```bash
-sudo ./builder/build.sh -- -v linux-lts
+mkdir -p builder/cache/metadata
+python3 builder/lock-fedora.py > builder/config/fedora45.sha256.new && mv builder/config/fedora45.sha256.new builder/config/fedora45.sha256
 ```
 
-## Output Location
-
-The generated ISO is placed in:
-
-```
-builder/output/silen-live-x86_64-0.1.0-<YYYYMMDD>.iso
-```
-
-## Changing the Package Selection
-
-Edit `builder/config/packages.conf` and add or remove package names from the
-`PACKAGES` array. All package names must be valid Void Linux binary package
-names.
-
-Example:
-
-```bash
-PACKAGES=(
-    dhcpcd
-    wpa_supplicant
-    vim
-    # add more packages here
-)
-```
-
-Then rebuild:
-
-```bash
-sudo ./builder/build.sh
-```
-
-## How void-mklive Integration Works
-
-`builder/build.sh` is a thin wrapper around `void-mklive/mklive.sh`:
-
-1. Sources configuration from `builder/config/` (ISO metadata, packages,
-   services).
-2. Checks that required build tools are available.
-3. Changes to the `builder/void-mklive/` directory (required because
-   `mklive.sh` uses relative paths for `data/`, `isolinux/`, `grub/`,
-   `keys/`, and `dracut/`).
-4. Exports `SPLASH_IMAGE` pointing to `live/branding/splash.png` for
-   custom bootloader branding.
-5. Invokes `mklive.sh` with:
-   - `-a` architecture
-   - `-T` boot title ("Silen Linux")
-   - `-k` keymap
-   - `-l` locale
-   - `-i` initramfs compression
-   - `-s` squashfs compression
-   - `-p` package list
-   - `-S` service list
-   - `-I` include directory (`system/config/`) for system configuration
-   - `-o` output file path
-
-No upstream void-mklive files are modified.
-
-## Known Limitations
-
-- The build must run on Void Linux as root. It cannot run on other
-  distributions or as a non-root user.
-- The build requires network access to download packages from Void
-  repositories.
-- The ISO is minimal -- it does not include a desktop environment.
-- The `installer/` directory is intentionally empty; no graphical or
-  text-mode installer is included in this foundation.
-- UEFI boot is supported; BIOS boot is available via isolinux as a
-  secondary bootloader.
+For an instantOS release update, compare its upstream release notes, source tag, CLI flags and binding schema. Update the RPM spec and the checksums from the upstream GitHub release metadata. The build verifies cached files on every run.

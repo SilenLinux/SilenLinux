@@ -1,0 +1,23 @@
+[[keybinds]]
+modifiers = ["super"]
+key = "Return"
+action = { spawn = ["xterm"] }
+
+[[keybinds]]
+modifiers = ["super"]
+key = "d"
+action = { spawn = ["ins", "launch"] }
+
+[[keybinds]]
+modifiers = ["super"]
+key = "e"
+action = { spawn = ["thunar"] }
+
+[[keybinds]]
+modifiers = ["super"]
+key = "b"
+action = { spawn = ["firefox"] }
+
+[fonts]
+text_family = "DejaVu Sans Mono"
+icon_family = "DejaVu Sans"

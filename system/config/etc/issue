@@ -1,21 +1,3 @@
-###############################################################################
-
-Welcome to the Silen Linux Live system. Two users are available to log in:
-
-	- root:silen
-	- silen:silen
-
-The `silen` user additionally has `sudo(8)` permissions to run any command
-without a password.
-
-To install additional software make sure to configure your network interface
-and then use:
-
-	- xbps-install(1) to install/update packages
-	- xbps-query(1) to query for package info
-
-Silen Linux is built on Void Linux with runit and XBPS.
-
-    https://silenlinux.org
-
-###############################################################################
+Silen Linux 45 live • Fedora Linux base
+Reliable by default. Powerful when you want it.
+Live account: silen   Password: silen

@@ -1,83 +1,20 @@
-# Silen Linux Architecture
+# Architecture
 
-## Project Identity
+Fedora supplies the kernel, systemd, SELinux policy, RPM database, DNF, Xorg, graphics, firmware and applications. Silen supplies the live configuration, splash, session bindings and three RPMs for the instantOS tools. The Fedora release RPM and its upstream identity remain installed. An `/etc/os-release` override identifies the running remix and its Fedora base.
 
-- **Project:** Silen Linux
-- **Motto:** "Reliable by default. Powerful when you want it."
-- **Base distribution:** Void Linux
-- **Architecture:** x86_64
-- **Init system:** runit
-- **Package manager:** XBPS
-- **ISO builder:** void-mklive
-- **Boot mode:** UEFI (BIOS via isolinux also supported)
+| Directory | Contents |
+| --- | --- |
+| `branding/` | Original Silen artwork, Fastfetch logo, and Plymouth script theme |
+| `builder/config/` | Fedora package selection, locked RPM checksums, and UEFI menu |
+| `builder/` | DNF fetch, RPM build, isolated compose, and publication |
+| `desktop/instantwm/` | X session entry, launch script, and current upstream TOML bindings |
+| `system/config/` | Live filesystem defaults copied into the installroot |
+| `packages/` | RPM spec and checksums for official instantOS releases |
+| `scripts/` | OVMF end-to-end desktop test |
+| `builder/output/` | Local build logs, successful images, and VM evidence |
 
-## Build Architecture
+The ISO has an El Torito UEFI entry and an appended GPT EFI System Partition containing standalone GRUB. GRUB loads Fedora's kernel and generic dracut initramfs. Fedora's dmsquash-live module locates the volume labeled `SILEN_LIVE` and mounts its compressed EROFS tree. An in-memory OverlayFS supplies writable state. Boot diagnostics are available from the second GRUB entry.
 
-```
-builder/
-  build.sh              # Main build entry point
-  config/
-    iso.conf            # ISO metadata (title, version, arch, locale, etc.)
-    packages.conf       # Package selection list
-    services.conf       # runit services to enable
-  void-mklive/          # Upstream void-mklive (unmodified)
-  output/               # Generated ISO output directory
-```
+The session uses LightDM's PAM autologin, the upstream X11 backend and the Fedora graphics stack. The session starts the polkit agent, imports the display environment for D-Bus activation and fits the supplied artwork to the desktop. PipeWire and WirePlumber run as user services. NetworkManager manages networking and systemd-resolved provides DNS.
 
-The build system wraps `void-mklive/mklive.sh` rather than reimplementing it.
-Configuration is centralized in `builder/config/`, and build logic lives in
-`builder/build.sh`.
-
-## System Configuration
-
-System configuration files live in `system/config/etc/` and are injected into
-the live rootfs via void-mklive's `-I` (include directory) option:
-
-| File | Purpose |
-|------|---------|
-| `etc/hostname` | System hostname (`silen`) |
-| `etc/default/libc-locales` | Enabled locales (`en_US.UTF-8`) |
-| `etc/timezone` | System timezone (`UTC`) |
-| `etc/resolv.conf` | DNS resolver configuration |
-| `etc/issue` | Pre-login banner |
-| `etc/motd` | Post-login message of the day |
-
-## Live Branding
-
-Branding assets live in `live/branding/`:
-
-| File | Purpose |
-|------|---------|
-| `splash.png` | Bootloader splash image (640x480) |
-| `issue` | Live system issue banner |
-| `motd` | Live system message of the day |
-
-Additional branding assets live in `branding/`:
-
-| File | Purpose |
-|------|---------|
-| `fastfetch.txt` | ASCII logo for fastfetch/system info |
-| `logo/silen.txt` | Text-based Silen logo |
-
-## Services
-
-The following runit services are enabled in the live environment:
-
-| Service | Purpose |
-|---------|---------|
-| `dhcpcd` | DHCP client for automatic network configuration |
-| `sshd` | SSH server for remote access |
-| `chronyd` | NTP time synchronization |
-
-## Out of Scope
-
-The following are intentionally NOT implemented in this foundation:
-
-- Graphical installer, Qt installer, C++ installer backend
-- Installation scripts, disk partitioning, user creation during installation
-- Post-installation scripts, automatic installation to hard drive
-- Cres package manager or any custom package manager
-- Custom kernel, custom init system, custom bootloader
-- Additional unrelated development scripts
-
-The `installer/` directory remains untouched.
+The ISO uses an unsigned standalone EFI application and is intended for standard UEFI with Secure Boot off.

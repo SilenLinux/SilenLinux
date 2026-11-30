@@ -1,0 +1,10 @@
+[Plymouth Theme]
+Name=Silen
+Description=Silen Linux live boot
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/silen
+ScriptFile=/usr/share/plymouth/themes/silen/silen.script
+Font=DejaVu Sans
+MonospaceFont=DejaVu Sans Mono
