@@ -39,7 +39,7 @@ install)
     for path in etc/skel etc/sddm.conf.d etc/xdg/xdg-desktop-portal etc/plymouth/plymouthd.conf usr/bin/silen-instantwm usr/share/wayland-sessions/silen-instantwm.desktop usr/share/silen/fastfetch.txt usr/share/plymouth/themes/silen; do
         (cd "$root" && cp -a --parents "$path" "$defaults/")
     done
-    sed 's/^NAME=.*/NAME="Silen Linux"/;s/^ID=.*/ID=silen/;s/^PRETTY_NAME=.*/PRETTY_NAME="Silen Linux 45"/' "$root/usr/lib/os-release" > "$defaults/etc/os-release"
+    sed 's/^NAME=.*/NAME="Silen Linux"/;s/^ID=.*/ID=silen/;s/^PRETTY_NAME=.*/PRETTY_NAME="Silen Linux 1.0 (First Light)"/' "$root/usr/lib/os-release" > "$defaults/etc/os-release"
     echo ID_LIKE=fedora >> "$defaults/etc/os-release"
     install -Dm644 /src/system/config/etc/motd "$defaults/etc/motd"
     cp -R --no-preserve=ownership /src/live/config/. "$root/"
@@ -78,13 +78,13 @@ image)
     mformat -i /work/esp.img -N 0x53494c45 -v SILEN_EFI ::
     mmd -i /work/esp.img ::/EFI ::/EFI/BOOT
     mcopy -i /work/esp.img /work/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
-    xorriso -as mkisofs -R -J -V SILEN_LIVE -A 'Silen Linux 45' \
+    xorriso -as mkisofs -R -J -V SILEN_LIVE -A 'Silen Linux 1.0 (First Light)' \
         --set_all_file_dates "$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%d%H%M%S00)" \
         -append_partition 2 0xef /work/esp.img -appended_part_as_gpt \
         -e '--interval:appended_partition_2:all::' -no-emul-boot \
-        -o /work/export/Silen-Linux-45-x86_64.iso /work/iso
+        -o /work/export/Silen-Linux-1.0-x86_64.iso /work/iso
     cd /work/export
-    sha256sum Silen-Linux-45-x86_64.iso > SHA256SUMS
+    sha256sum Silen-Linux-1.0-x86_64.iso > SHA256SUMS
     ;;
 *) exit 2 ;;
 esac

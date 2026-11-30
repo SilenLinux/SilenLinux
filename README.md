@@ -78,11 +78,9 @@ button. Ethernet connections are detected without any setup.
 
 ## Release
 
-The previous X11 milestone, the
-[first Fedora-based live release](https://github.com/SilenLinux/SilenLinux/releases/tag/fedora-45-live-20261130),
-includes the bootable ISO and its SHA256 checksum. It requires x86_64 UEFI with
-Secure Boot off. The current Wayland and installer tree is built from source
-using the instructions below.
+[Silen Linux 1.0 — First Light](https://github.com/SilenLinux/SilenLinux/releases/tag/v1.0)
+is the current live image. It requires x86_64 UEFI with Secure Boot off. Changes
+made during the live session are discarded at shutdown.
 
 
 See [building](docs/building.md), [architecture](docs/architecture.md), and

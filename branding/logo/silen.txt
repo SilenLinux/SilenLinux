@@ -1,6 +1,7 @@
 Silen Linux
 -----------
 
+Version: 1.0 (First Light)
 Reliable by default. Powerful when you want it.
 
 Base: Fedora Linux 45

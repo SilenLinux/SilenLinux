@@ -16,8 +16,8 @@ Each successful compose is published in a timestamped directory under `builder/o
 
 ```bash
 sha256sum -c SHA256SUMS
-../../../scripts/test-uefi.py Silen-Linux-45-x86_64.iso
-../../../scripts/test-uefi.py --diagnostics Silen-Linux-45-x86_64.iso
+../../../scripts/test-uefi.py Silen-Linux-1.0-x86_64.iso
+../../../scripts/test-uefi.py --diagnostics Silen-Linux-1.0-x86_64.iso
 ```
 
 The test starts OVMF with a disposable variable store, a read-only CD, a virtual NIC, and virtio GL graphics backed by a host render node. The optional `--install` test adds a fresh 22 GiB qcow2 under its own evidence directory. A virtual firmware credential enables a serial login for the test. The script signs in using the public live account, inspects the graphical session and sends virtual keyboard events to exercise its shortcuts. The diagnostics test selects the second GRUB entry and captures kernel and initramfs messages with Plymouth disabled. Both tests check for a guest-initiated poweroff. Evidence is saved under `builder/output/uefi-*/`.

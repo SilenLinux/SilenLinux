@@ -6,7 +6,7 @@ License: LicenseRef-Silen
 Source0: installer.tar.gz
 BuildRequires: gcc-c++, cmake, qt6-qtdeclarative-devel
 Requires: qt6-qtdeclarative, qt6-qtwayland, foot, NetworkManager-tui, polkit
-Requires: anaconda-tui, createrepo_c, openssl, pykickstart, ca-certificates
+Requires: anaconda-tui, createrepo_c, openssl, python3-kickstart, ca-certificates
 %global debug_package %{nil}
 %description
 Qt Quick frontend and authenticated Silen Linux installation helper.

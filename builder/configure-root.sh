@@ -12,7 +12,7 @@ ln -sfn ../usr/share/zoneinfo/UTC /etc/localtime
 ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 # Fedora keeps its canonical release file and RPM identity. /etc overrides
 # display fields for this remix, including the Fedora version used by DNF.
-sed -e 's/^NAME=.*/NAME="Silen Linux"/' -e 's/^PRETTY_NAME=.*/PRETTY_NAME="Silen Linux 45"/' \
+sed -e 's/^NAME=.*/NAME="Silen Linux"/' -e 's/^PRETTY_NAME=.*/PRETTY_NAME="Silen Linux 1.0 (First Light)"/' \
     -e 's/^DEFAULT_HOSTNAME=.*/DEFAULT_HOSTNAME=silen/' -e 's/^ID=.*/ID=silen/' /usr/lib/os-release > /etc/os-release.silen
 echo 'ID_LIKE=fedora' >> /etc/os-release.silen
 mv -Tf /etc/os-release.silen /etc/os-release

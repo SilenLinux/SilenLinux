@@ -41,7 +41,7 @@ ApplicationWindow {
                         font.weight: index===win.step ? Font.Bold : Font.Normal; font.pixelSize: 14 }
                 }
                 Item { Layout.fillHeight: true }
-                Label { text: "Silen Linux 45 · x86_64"; font.pixelSize: 12; color: "#899cab" }
+                Label { text: "Silen Linux 1.0 · x86_64"; font.pixelSize: 12; color: "#899cab" }
             }
         }
         ColumnLayout {
