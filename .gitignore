@@ -1,3 +1,5 @@
 /builder/cache/
 /builder/output/
 /builder/.work-*/
+*_summary.md
+*.summary.md
