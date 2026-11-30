@@ -1,4 +1,4 @@
 {
-  "logo": {"type": "file", "source": "/usr/share/silen/fastfetch.txt", "color": {"1": "cyan"}},
+  "logo": {"type": "file", "source": "/usr/share/silen/fastfetch.txt", "color": {"1": "cyan", "2": "blue", "3": "white"}},
   "modules": ["title", "separator", "os", "kernel", "wm", "terminal", "memory", "packages"]
 }

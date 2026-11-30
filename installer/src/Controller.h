@@ -1,0 +1,68 @@
+#pragma once
+#include <QNetworkAccessManager>
+#include <QObject>
+#include <QPointer>
+#include <QProcess>
+#include <QString>
+#include <QVariantList>
+
+class QNetworkReply;
+
+class Controller final : public QObject {
+  Q_OBJECT
+  Q_PROPERTY(bool online READ online NOTIFY connectivityChanged)
+  Q_PROPERTY(bool checking READ checking NOTIFY connectivityChanged)
+  Q_PROPERTY(int connectivityState READ connectivityState NOTIFY connectivityChanged)
+  Q_PROPERTY(QString connectivityMessage READ connectivityMessage NOTIFY connectivityChanged)
+  Q_PROPERTY(QString connectivityDetail READ connectivityDetail NOTIFY connectivityChanged)
+  Q_PROPERTY(bool validationGuest READ validationGuest CONSTANT)
+  Q_PROPERTY(QStringList zones READ zones CONSTANT)
+  Q_PROPERTY(QVariantList disks READ disks NOTIFY disksChanged)
+public:
+  enum class ConnectivityState {
+    NoNetwork,
+    LocalNetwork,
+    RepositoryUnavailable,
+    Online
+  };
+  Q_ENUM(ConnectivityState)
+
+  Controller();
+  bool online() const { return state == ConnectivityState::Online; }
+  bool checking() const { return pending; }
+  int connectivityState() const { return static_cast<int>(state); }
+  QString connectivityMessage() const;
+  QString connectivityDetail() const { return detail; }
+  bool validationGuest() const;
+  QStringList zones() const;
+  QVariantList disks() const { return devices; }
+  Q_INVOKABLE void refresh();
+  Q_INVOKABLE void scan();
+  Q_INVOKABLE void setLayout(QString layout);
+  Q_INVOKABLE void networkSetup();
+  Q_INVOKABLE QString accountError(QString full, QString user, QString host,
+                                   QString pass, QString confirm) const;
+  Q_INVOKABLE void install(QVariantMap settings);
+signals:
+  void connectivityChanged();
+  void disksChanged();
+  void message(QString line);
+  void completed(bool success);
+
+private:
+  void finish(ConnectivityState next, const QString &reason = {});
+  void checkRepository();
+  void checkInternet(const QString &repositoryError);
+  static bool hasLocalLink();
+  static bool isRepomd(const QByteArray &data);
+  static QString replyError(const QNetworkReply *reply, int status,
+                            const QString &target);
+
+  ConnectivityState state = ConnectivityState::NoNetwork;
+  bool pending = false;
+  QString detail;
+  QNetworkAccessManager network;
+  QPointer<QNetworkReply> activeReply;
+  QVariantList devices;
+  QProcess backend, discovery;
+};

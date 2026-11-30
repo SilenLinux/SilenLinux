@@ -2,9 +2,9 @@
 
 Reliable by default. Powerful when you want it.
 
-Silen Linux is a lightweight x86_64 UEFI live system built from Fedora Linux 45 RPMs. It starts an InstantWM desktop through LightDM. Changes made in the live session last until shutdown.
+Silen Linux is a lightweight x86_64 UEFI live system built from Fedora Linux 45 RPMs. It starts native InstantWM Wayland through SDDM and opens the Qt installer. Changes made in the live session last until shutdown.
 
-The [first Fedora-based live release](https://github.com/SilenLinux/SilenLinux/releases/tag/fedora-45-live-20261130) includes the bootable ISO and its SHA256 checksum. It requires x86_64 UEFI with Secure Boot off.
+The previous X11 milestone, the [first Fedora-based live release](https://github.com/SilenLinux/SilenLinux/releases/tag/fedora-45-live-20261130) includes the bootable ISO and its SHA256 checksum. It requires x86_64 UEFI with Secure Boot off.
 
 | Action | Shortcut or command |
 | --- | --- |

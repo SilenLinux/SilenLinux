@@ -18,6 +18,7 @@ Source1: https://github.com/instantOS/instantMENU/releases/download/v%{menuver}/
 Source2: https://github.com/instantOS/instantCLI/releases/download/v%{cliver}/ins-x86_64-unknown-linux-gnu-v%{cliver}.tgz
 Source3: https://codeload.github.com/instantOS/instantWM/tar.gz/%{wmcommit}#/instantWM-%{wmcommit}.tar.gz
 Source4: https://codeload.github.com/instantOS/instantCLI/tar.gz/%{clicommit}#/instantCLI-%{clicommit}.tar.gz
+Source5: https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/NerdFontsSymbolsOnly.tar.xz
 Requires: instantmenu = %{menuver}
 Requires: instantcli = %{cliver}
 %description
@@ -39,10 +40,21 @@ URL: https://github.com/instantOS/instantCLI
 %description -n instantcli
 The ins command used by instantWM for launch and desktop commands.
 
+%package -n silen-symbols-fonts
+Version: 3.5.1
+Summary: Nerd Fonts monospaced terminal fallback symbols
+License: LicenseRef-Nerd-Fonts-Collection
+%description -n silen-symbols-fonts
+The monospaced symbols font from the official Nerd Fonts release.
+
 %prep
 %setup -q -c -n payload -a 1 -a 2 -a 3 -a 4
 
+mkdir symbols
+tar -xf %{SOURCE5} -C symbols
+
 %install
+install -Dm644 symbols/SymbolsNerdFontMono-Regular.ttf %{buildroot}%{_datadir}/fonts/silen-symbols/SymbolsNerdFontMono-Regular.ttf
 install -d %{buildroot}%{_bindir} %{buildroot}%{_mandir}/man1
 install -pm755 instantwm-x*/{instantwm,instantwmctl} instantmenu-x*/{instantmenu,instantmenu_run,instantmenu_path,itest} ins-x*/ins %{buildroot}%{_bindir}/
 install -pm644 instantWM-*/instantwm.1 instantmenu-x*/instantmenu.1 %{buildroot}%{_mandir}/man1/
@@ -64,3 +76,7 @@ install -Dm644 instantWM-*/resources/instantwm-session.target %{buildroot}%{_use
 %files -n instantcli
 %license instantCLI-*/LICENSE
 %{_bindir}/ins
+
+%files -n silen-symbols-fonts
+%license symbols/LICENSE
+%{_datadir}/fonts/silen-symbols/

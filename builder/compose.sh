@@ -24,10 +24,26 @@ install)
     chmod -R u+rwX "$root/etc/skel"
     install -Dm644 /src/desktop/instantwm/config.toml "$root/etc/skel/.config/instantwm/config.toml"
     install -Dm755 /src/desktop/instantwm/silen-instantwm "$root/usr/bin/silen-instantwm"
-    install -Dm644 /src/desktop/instantwm/silen-instantwm.desktop "$root/usr/share/xsessions/silen-instantwm.desktop"
+    install -Dm644 /src/desktop/instantwm/silen-instantwm.desktop "$root/usr/share/wayland-sessions/silen-instantwm.desktop"
     install -Dm644 /src/branding/fastfetch.txt "$root/usr/share/silen/fastfetch.txt"
     install -d "$root/usr/share/plymouth/themes/silen"
     install -m644 /src/branding/plymouth/* "$root/usr/share/plymouth/themes/silen/"
+    # Build the persistent defaults from explicitly selected source files.
+    target="$root/usr/share/silen/install"
+    defaults="$target/root"
+    mkdir -p "$target/rpms" "$defaults/etc"
+    install -m644 /src/builder/config/{target.sha256,packages.conf} "$target/"
+    for pkg in "${local_rpms[@]}"; do
+        [[ ${pkg##*/} != silen-installer-* ]] && cp "$pkg" "$target/rpms/"
+    done
+    for path in etc/skel etc/sddm.conf.d etc/xdg/xdg-desktop-portal etc/plymouth/plymouthd.conf usr/bin/silen-instantwm usr/share/wayland-sessions/silen-instantwm.desktop usr/share/silen/fastfetch.txt usr/share/plymouth/themes/silen; do
+        (cd "$root" && cp -a --parents "$path" "$defaults/")
+    done
+    sed 's/^NAME=.*/NAME="Silen Linux"/;s/^ID=.*/ID=silen/;s/^PRETTY_NAME=.*/PRETTY_NAME="Silen Linux 45"/' "$root/usr/lib/os-release" > "$defaults/etc/os-release"
+    echo ID_LIKE=fedora >> "$defaults/etc/os-release"
+    install -Dm644 /src/system/config/etc/motd "$defaults/etc/motd"
+    cp -R --no-preserve=ownership /src/live/config/. "$root/"
+    sed -i '/^exec_once = /s/]$/, "silen-installer"]/' "$root/etc/skel/.config/instantwm/config.toml"
     touch "$root/run/silen-compose-root"
     chroot "$root" /bin/bash -s < /src/builder/configure-root.sh
     cp "$root"/usr/lib/modules/*/vmlinuz "$images/vmlinuz"

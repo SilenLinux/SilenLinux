@@ -22,7 +22,7 @@ authselect select local --force --nobackup
 useradd --create-home --groups wheel --shell /bin/bash --password \
     '$6$SilenLive$juHMAX8mGlpMDl5VkF2ypL9wHnjSNy8KiZDTZvVnlglp0mL1lzEF2lFYEZ5SMfRaGWF/d9i0cNO9pa7UID1Hm0' silen
 passwd -l root
-systemctl enable NetworkManager.service systemd-resolved.service lightdm.service
+systemctl enable NetworkManager.service systemd-resolved.service sddm.service bluetooth.service
 systemctl set-default graphical.target
 systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service
 : > /etc/machine-id

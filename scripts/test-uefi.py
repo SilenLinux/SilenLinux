@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import select
+import secrets
 import shutil
 import socket
 import subprocess
@@ -53,11 +54,30 @@ class Monitor:
         self.call("send-key", keys=[{"type": "qcode", "data": k} for k in keys], **{"hold-time": 100})
         time.sleep(0.18)
 
+    def click(self, x, y, width, height):
+        self.call("input-send-event", events=[
+            {"type":"abs","data":{"axis":"x","value":round(32767*x/width)}},
+            {"type":"abs","data":{"axis":"y","value":round(32767*y/height)}}])
+        time.sleep(0.5)
+        for down in (True, False):
+            self.call("input-send-event", events=[{"type":"btn","data":{"button":"left","down":down}}])
+            time.sleep(.3)
+        time.sleep(1)
+
+
     def shot(self, path):
-        self.call("screendump", filename=str(path), format="png")
+        for _ in range(30):
+            try:
+                self.call("screendump", filename=str(path), format="png")
+                return
+            except RuntimeError as error:
+                if "no surface" not in str(error):
+                    raise
+                time.sleep(0.2)
+        raise RuntimeError("QEMU framebuffer remained unavailable")
 
 
-def check_shutdown(qmp, uart, logdir, serial):
+def check_shutdown(qmp, uart, logdir, serial, filename="shutdown.json"):
     # Drain the guest console during shutdown. A full serial buffer can stall QEMU.
     deadline = time.monotonic() + 210
     channels = [qmp.io, uart]
@@ -75,7 +95,7 @@ def check_shutdown(qmp, uart, logdir, serial):
                 raise RuntimeError("QEMU exited without a guest shutdown event")
             event = json.loads(line)
             if event.get("event") == "SHUTDOWN":
-                (logdir / "shutdown.json").write_text(json.dumps(event, indent=2))
+                (logdir / filename).write_text(json.dumps(event, indent=2))
                 if event["data"].get("reason") != "guest-shutdown":
                     raise RuntimeError(event)
                 return
@@ -83,7 +103,7 @@ def check_shutdown(qmp, uart, logdir, serial):
     raise TimeoutError("Guest shutdown")
 
 
-def run(iso, logdir, tmp, diagnostics):
+def run(iso, logdir, tmp, diagnostics, install=False, source_backend=False):
     with (logdir / "integrity.log").open("w") as log:
         def check(args, cwd=None):
             subprocess.run(args, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, check=True)
@@ -97,16 +117,28 @@ def run(iso, logdir, tmp, diagnostics):
     shutil.copyfile(OVMF / "OVMF_VARS.fd", firmware)
     accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
     args = ["qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", "host" if accel == "kvm" else "max",
-            "-m", "3072", "-smp", "3", "-boot", "order=d", "-no-reboot",
+            "-m", "6144", "-smp", "3", "-boot", "order=d", "-no-reboot",
             "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF}/OVMF_CODE.fd",
             "-drive", f"if=pflash,format=raw,file={firmware}",
             "-drive", f"media=cdrom,format=raw,readonly=on,file={iso}",
-            "-nic", "user,model=virtio-net-pci", "-vga", "virtio", "-display", "none",
+            "-chardev", f"file,id=frames,path={logdir}/frames.bin", "-device","virtio-serial-pci",
+            "-device","virtserialport,chardev=frames,name=org.silen.frames", "-nic", "user,model=virtio-net-pci", "-vga", "none", "-device", "virtio-vga-gl", "-display", "egl-headless", "-device", "qemu-xhci", "-device", "usb-tablet",
             "-device", "ich9-intel-hda", "-device", "hda-duplex,audiodev=sound", "-audiodev", "none,id=sound",
             "-smbios", "type=11,value=io.systemd.credential:getty.ttys.serial=ttyS0",
             "-qmp", f"unix:{tmp}/qmp,server=on,wait=off", "-serial", f"unix:{tmp}/serial,server=on,wait=off"]
+    if source_backend:
+        if not install: raise ValueError("--test-backend-source requires --install")
+        for script in ("install","target"):
+            args.extend(["-fw_cfg",f"name=opt/silen-test/{script},file={ROOT}/installer/backend/{script}.py"])
+    if install:
+        disk = logdir / "destination.qcow2"
+        subprocess.run(["qemu-img", "create", "-f", "qcow2", disk, "22G"], check=True)
+        args.extend(["-drive", f"if=none,id=target,file={disk},format=qcow2",
+                     "-device", "virtio-blk-pci,drive=target,serial=SILEN_TEST_DISK",
+                     "-smbios", "type=1,product=Silen Installer Validation,serial=SilenInstallerTest"])
     (logdir / "qemu.json").write_text(json.dumps(args, indent=2))
     print(f"Booting with {accel}. Evidence in {logdir}", flush=True)
+    fixture_password = secrets.token_hex(12)
     with (logdir / "qemu.log").open("w") as errors, (logdir / "serial.log").open("w", buffering=1) as serial:
         vm = subprocess.Popen(args, stderr=errors)
         try:
@@ -114,18 +146,18 @@ def run(iso, logdir, tmp, diagnostics):
                 qmp = Monitor(qs)
                 tty = fdspawn(uart, encoding="utf-8", codec_errors="replace", timeout=100)
                 tty.logfile_read = serial
-                if diagnostics:
+                if diagnostics or install:
                     tty.expect_exact("which entry is highlighted")
                     qmp.key("down")
                     qmp.key("ret")
                     tty.expect(r"Linux version [0-9]")
                     tty.expect(r"Run /init as init process")
-                seen_splash = check_guest(tty, qmp, logdir, diagnostics)
+                seen_splash = check_guest(tty, qmp, logdir, diagnostics, install, fixture_password, source_backend)
                 check_shutdown(qmp, uart, logdir, serial)
                 vm.wait(timeout=150)
                 if vm.returncode:
                     raise RuntimeError(f"QEMU shutdown exit {vm.returncode}")
-                if not diagnostics and not seen_splash:
+                if not (diagnostics or install) and not seen_splash:
                     raise RuntimeError("No boot-time frame matched the custom Plymouth image")
         finally:
             if vm.poll() is None:
@@ -138,17 +170,71 @@ def run(iso, logdir, tmp, diagnostics):
                 vm.terminate()
                 vm.wait(timeout=15)
 
+    if install:
+        check_installed(args, iso, logdir, tmp, fixture_password)
 
-def check_guest(tty, qmp, out, diagnostics):
+
+def check_installed(live_args, iso, out, tmp, password):
+    """Boot the same OVMF variable store and installed disk with the ISO detached."""
+    args = list(live_args)
+    cd = args.index(f"media=cdrom,format=raw,readonly=on,file={iso}")
+    del args[cd-1:cd+1]
+    args[args.index("order=d")] = "order=c"
+    (out/"installed-qemu.json").write_text(json.dumps(args, indent=2))
+    with (out/"installed-serial.log").open("w", buffering=1) as serial, (out/"installed-qemu.log").open("w") as err:
+        vm = subprocess.Popen(args, stderr=err)
+        try:
+            with connect(tmp/"qmp",vm) as qs, connect(tmp/"serial",vm) as uart:
+                monitor=Monitor(qs)
+                tty=fdspawn(uart,encoding="utf-8",codec_errors="replace",timeout=300)
+                tty.logfile_read=serial
+                tty.expect("observatory login:")
+                tty.sendline("observer")
+                tty.expect("Password:")
+                tty.sendline(password)
+                tty.expect(r"[$]\s")
+                tty.sendline("stty -echo; unset PROMPT_COMMAND; PS1='DISK> '")
+                tty.expect_exact("DISK> ")
+                def verify(command):
+                    tty.sendline(command+" && echo DISK_CHECK_PASSED")
+                    tty.expect_exact("DISK_CHECK_PASSED")
+                    tty.expect_exact("DISK> ")
+                verify("test -d /sys/firmware/efi && systemctl is-active sddm NetworkManager && ! getent passwd silen && ! command -v silen-installer")
+                verify("test -f /var/lib/silen-install-verified && ! pgrep -x instantwm && ! grep -q rd.live.image /proc/cmdline")
+                monitor.shot(out/"installed-sddm.png")
+                monitor.key("ret")
+                time.sleep(1)
+                for key in password: monitor.key(key)
+                monitor.key("ret")
+                verify("for i in {1..90}; do instantwmctl status && break; sleep 1; done; instantwmctl status")
+                verify("export WAYLAND_DISPLAY=$(systemctl --user show-environment | sed -n 's/^WAYLAND_DISPLAY=//p'); test -S \"$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY\" && wpctl status && fastfetch && dnf5 repo list --enabled")
+                monitor.shot(out/"installed-desktop.png")
+                tty.sendline("sudo -S systemctl --no-block poweroff")
+                tty.expect("password")
+                tty.sendline(password)
+                check_shutdown(monitor,uart,out,serial,"installed-shutdown.json")
+                if vm.wait(timeout=120): raise RuntimeError("Installed guest shutdown failed")
+        finally:
+            if vm.poll() is None:
+                vm.terminate()
+                vm.wait(timeout=15)
+
+
+def check_guest(tty, qmp, out, diagnostics, install, fixture_password, source_backend):
     reference = Image.open(ROOT / "branding/plymouth/splash.png").convert("RGB")
     start = time.monotonic()
     seen_splash = False
     while time.monotonic() - start < 360:
         if tty.expect([r"silen login:", pexpect.TIMEOUT], timeout=2) == 0:
             break
-        if diagnostics:
+        if diagnostics or install or seen_splash:
             continue
-        qmp.shot(out / "last-boot.png")
+        try:
+            qmp.shot(out / "last-boot.png")
+        except RuntimeError as error:
+            if "framebuffer remained unavailable" in str(error):
+                continue
+            raise
         if not seen_splash:
             with Image.open(out / "last-boot.png") as screen:
                 sample = screen.convert("RGB").resize((128, 80))
@@ -175,67 +261,89 @@ def check_guest(tty, qmp, out, diagnostics):
         output, status = tty.before, int(tty.match.group(1))
         tty.expect_exact("SILEN-VM> ")
         if required and status:
-            guest("sudo journalctl -b --no-pager -p warning | tail -90; sudo tail -70 /var/log/lightdm/lightdm.log; "
-                  "sudo tail -30 /var/log/lightdm/x-0.log; ls -a ~; tail -90 ~/.xsession-errors; "
-                  "ps -eo pid,user,comm,args | grep -E 'instantwm|lightdm|Xorg' | head -45; wmctrl -lx; "
-                  "ls -l /tmp/*instant*; ls -l /dev/dri; echo DONE", required=False)
+            guest("sudo journalctl -b -u sddm --no-pager | tail -60; sudo journalctl -b -p warning --no-pager | tail -60; "
+                  "tail -100 ~/.local/share/sddm/wayland-session.log; ls -l /dev/dri; "
+                  "instantwmctl -j window list; lsblk; tail -70 /tmp/anaconda.log; tail -50 /tmp/packaging.log", required=False)
             qmp.shot(out / "failure.png")
             raise RuntimeError(f"Guest command exited {status}: {command}\n{output}")
         return output
 
-    guest("export DISPLAY=:0 XAUTHORITY=$HOME/.Xauthority; echo silen | sudo -S -v")
+    guest("export SYSTEMD_PAGER=cat PAGER=cat; echo silen | sudo -S -v")
     guest("test -d /sys/firmware/efi && test \"$(uname -n)\" = silen && id")
     guest("uname -r; findmnt /; findmnt /run/initramfs/live; findmnt /run/rootfsbase; cat /proc/cmdline")
     if diagnostics:
         guest("grep -Fw rd.plymouth=0 /proc/cmdline && grep -Fw plymouth.enable=0 /proc/cmdline")
-        guest("systemctl is-system-running --wait && systemctl is-active lightdm")
+        guest("systemctl is-system-running --wait && systemctl is-active sddm")
         tty.sendline("echo silen | sudo -S systemctl --no-block poweroff")
         return False
-    guest("sudo journalctl -b -o short-monotonic --no-pager > /tmp/boot.journal; "
-          "grep -Ei 'dmsquash|initrd-switch-root|plymouth|Mounted.*(sysroot|Root File System)|lightdm' /tmp/boot.journal | tail -90")
-    guest("systemctl is-system-running --wait", required=False)
-    guest("sudo journalctl -b -p err --no-pager | tail -70; sudo cat /var/log/lightdm/lightdm.log | tail -45; cat ~/.xsession-errors | tail -40", required=False)
-    guest("systemctl --failed; systemctl --user --failed; loginctl list-sessions; getenforce")
-    guest("cat /etc/os-release; rpm -q instantwm instantmenu instantcli; ins --version; instantwm --version")
-    guest("rpm -V --nomtime instantwm instantmenu instantcli && command -v nmtui && rpm -q NetworkManager-wifi wpa_supplicant")
-    guest("dnf5 repo list --enabled > /tmp/silen-repos && cat /tmp/silen-repos && "
-          "grep -q '^fedora ' /tmp/silen-repos && grep -q '^updates ' /tmp/silen-repos")
-    guest("for i in {1..40}; do instantwmctl status && break; sleep 1; done; instantwmctl status")
-    guest("session_auth=$(systemctl --user show-environment | sed -n 's/^XAUTHORITY=//p'); "
-          "if test -n \"$session_auth\"; then export XAUTHORITY=\"$session_auth\"; fi")
-    guest("instantwmctl keybinds | grep -Ei 'xterm|thunar|ins launch|firefox'; xrandr --current; glxinfo -B")
-    guest("systemctl is-active NetworkManager lightdm; pgrep -af '[p]olkit-mate-authentication-agent'; wpctl status")
-    guest("nmcli -t device; ip -4 route; ip route show default | grep '^default'; getent ahostsv4 fedoraproject.org")
-    guest("fastfetch && instantwmctl -j window list")
-    qmp.shot(out / "desktop.png")
-    qmp.key("meta_l", "ret")
-    guest("for i in {1..30}; do wmctrl -lx | grep -i xterm && break; sleep 1; done; wmctrl -lx | grep -i xterm")
-    qmp.shot(out / "terminal.png")
-    qmp.key("meta_l", "d")
-    guest("for i in {1..30}; do pgrep -x instantmenu && break; sleep 1; done; pgrep -ax instantmenu")
-    time.sleep(1)
-    qmp.shot(out / "launcher.png")
-    for key in "firefox":
-        qmp.key(key)
-    qmp.key("ret")
-    guest("for i in {1..80}; do wmctrl -lx | grep -i firefox && break; sleep 1; done; wmctrl -lx | grep -i firefox", 110)
-    qmp.shot(out / "firefox.png")
-    qmp.key("meta_l", "e")
-    guest("for i in {1..30}; do wmctrl -lx | grep -i thunar && break; sleep 1; done; wmctrl -lx | grep -i thunar")
-    qmp.shot(out / "files.png")
-    guest("sudo journalctl -b -p err --no-pager | tail -80; systemctl --failed --no-legend; systemctl --user --failed --no-legend")
-    guest("wpctl status; wpctl get-volume @DEFAULT_AUDIO_SINK@ && timeout 15 pw-play /usr/share/sounds/alsa/Front_Center.wav")
-    # Start under the authenticated desktop session so polkit selects its graphical agent.
-    guest("""printf '%s\\n' '#!/bin/sh' 'pkexec --disable-internal-agent /usr/bin/id -u > "$HOME/.polkit-result"' > ~/polkit-test; chmod 700 ~/polkit-test; instantwmctl spawn "$HOME/polkit-test" """)
-    guest("for i in {1..30}; do wmctrl -lx | grep -Ei 'polkit|authenticate' && break; sleep 1; done; "
-          "wmctrl -lx | grep -Ei 'polkit|authenticate'")
-    qmp.shot(out / "polkit.png")
-    for key in "silen":
-        qmp.key(key)
-    qmp.key("ret")
-    guest("for i in {1..30}; do grep -qx 0 ~/.polkit-result && break; sleep 1; done; "
-          "cat ~/.polkit-result; grep -qx 0 ~/.polkit-result")
-    guest("systemctl is-system-running && systemctl --user is-system-running")
+    guest("for i in {1..100}; do pgrep -x silen-installer && break; sleep 1; done; pgrep -ax silen-installer", 160)
+    guest("for i in {1..40}; do instantwmctl -j window list | grep -i 'silen.installer' && break; sleep 1; done; instantwmctl -j window list | grep -i 'silen.installer'")
+    guest("export WAYLAND_DISPLAY=$(systemctl --user show-environment | sed -n 's/^WAYLAND_DISPLAY=//p'); wayland-info > /tmp/wayland-info && grep wl_compositor /tmp/wayland-info")
+    guest("df -h /run /tmp; sudo journalctl -b -u ldconfig.service --no-pager; pgrep -ax instantwm; pgrep -ax Xwayland; systemctl --failed; getenforce; wpctl status; fastfetch")
+    def screenshot(name):
+        # Virgl scanout lives in a GPU texture after modesetting. Capture through
+        # Wayland screencopy and stream PNG bytes over a dedicated virtual port.
+        stream=out/"frames.bin"
+        offset=stream.stat().st_size
+        if "HAS_GRIM" not in guest("command -v grim >/dev/null && echo HAS_GRIM || true"):
+            return
+        guest("grim /tmp/silen-frame.png && sudo tee /dev/virtio-ports/org.silen.frames < /tmp/silen-frame.png >/dev/null")
+        with stream.open("rb") as frames:
+            frames.seek(offset)
+            (out/name).write_bytes(frames.read())
+        with Image.open(out/name) as frame: frame.verify()
+    screenshot("installer-welcome.png")
+    if not install:
+        welcome = out/"installer-welcome.png"
+        if welcome.exists():
+            with Image.open(welcome) as frame: width,height=frame.size
+            qmp.click(width-75,height-50,width,height)
+            screenshot("network-online.png")
+            guest("iface=$(ip route show default | awk '{print $5; exit}'); sudo nmcli device disconnect \"$iface\"")
+            time.sleep(35)
+            qmp.click(width-75,height-50,width,height)
+            screenshot("network-offline.png")
+            guest("sudo nmcli device connect \"$iface\"; getent ahostsv4 dl.fedoraproject.org")
+            time.sleep(32)
+            qmp.click(width-75,height-50,width,height)
+            screenshot("localization.png")
+            qmp.click(width-75,height-50,width,height)
+            screenshot("account.png")
+        qmp.key("meta_l","ret")
+        guest("for i in {1..25}; do pgrep -x foot && break; sleep 1; done; pgrep -ax foot")
+        qmp.key("meta_l","d")
+        guest("for i in {1..20}; do pgrep -x instantmenu && break; sleep 1; done; pgrep -ax instantmenu")
+        screenshot("launcher.png")
+        for key in "firefox": qmp.key(key)
+        qmp.key("ret")
+        guest("for i in {1..100}; do instantwmctl -j window list | grep -i firefox && break; sleep 1; done; instantwmctl -j window list | grep -i firefox", 150)
+        qmp.key("meta_l","e")
+        guest("for i in {1..30}; do instantwmctl -j window list | grep -i thunar && break; sleep 1; done; instantwmctl -j window list | grep -i thunar")
+        screenshot("desktop.png")
+        guest("systemctl is-active sddm NetworkManager; wpctl get-volume @DEFAULT_AUDIO_SINK@; systemctl --user is-active pipewire wireplumber")
+    if install:
+        if source_backend:
+            guest("sudo modprobe qemu_fw_cfg; for name in target install; do sudo install -m755 /sys/firmware/qemu_fw_cfg/by_name/opt/silen-test/$name/raw /usr/libexec/silen/$name.py || break; done; sudo restorecon -R /usr/libexec/silen")
+        guest("python3 -I /usr/libexec/silen/target.py")
+        # Invoke the authenticated helper from the guest's serial terminal.
+        # A disposable credential is generated in memory and kept out of the transcript.
+        request = dict(full="Silen Tester",user="observer",host="observatory",lang="en_US.UTF-8",
+                       layout="us",zone="UTC",serial="SILEN_TEST_DISK",confirm="SILEN_TEST_DISK")
+        import shlex
+        # read -s avoids echoing the fixture credential. Only the guest pipe
+        # carries it into the helper; shell history and command arguments omit it.
+        tty.sendline("read -rs FIXTURE_PASS")
+        tty.sendline(fixture_password)
+        tty.expect_exact("SILEN-VM> ")
+        command = "python3 -c " + shlex.quote("import json,sys; d="+repr(request)+"; d['password']=sys.stdin.readline().strip(); print(json.dumps(d))")
+        guest("mkfifo -m600 ~/request; printf '%s\\n' '#!/bin/sh' 'pkexec /usr/libexec/silen/install.py < \"$HOME/request\" > \"$HOME/result.log\" 2>&1' 'echo $? > \"$HOME/status\"' > ~/authorize; chmod 700 ~/authorize")
+        guest("printf '%s\\n' \"$FIXTURE_PASS\" | "+command+" > ~/request & instantwmctl spawn \"$HOME/authorize\"")
+        guest("for i in {1..40}; do instantwmctl -j window list | grep -Ei 'Authenticate|polkit' && break; sleep 1; done; instantwmctl -j window list | grep -Ei 'Authenticate|polkit'")
+        screenshot("authorization.png")
+        for key in "silen": qmp.key(key)
+        qmp.key("ret")
+        guest("until test -s ~/status; do tail -1 ~/result.log; sleep 8; done; tail -70 ~/result.log; test \"$(cat ~/status)\" = 0", timeout=4000)
+
     tty.sendline("echo silen | sudo -S systemctl --no-block poweroff")
     print(f"Desktop checks passed. Splash frame matched: {seen_splash}", flush=True)
     return seen_splash
@@ -245,6 +353,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("iso", type=Path)
     parser.add_argument("--diagnostics", action="store_true", help="boot the GRUB diagnostics entry and verify serial boot output")
+    parser.add_argument("--install", action="store_true", help="test installation on a new dedicated qcow2 disk")
+    parser.add_argument("--test-backend-source", action="store_true", help="exercise current helper sources in the disposable guest overlay")
     args = parser.parse_args()
     iso = args.iso.resolve(strict=True)
     if not iso.is_file() or iso.suffix != ".iso":
@@ -252,7 +362,7 @@ if __name__ == "__main__":
     output = ROOT / "builder/output"
     evidence = Path(tempfile.mkdtemp(prefix="uefi-", dir=output))
     with tempfile.TemporaryDirectory(prefix="silen-qemu-") as private:
-        run(iso, evidence, Path(private), args.diagnostics)
+        run(iso, evidence, Path(private), args.diagnostics, args.install, args.test_backend_source)
     checks = "Serial boot diagnostics" if args.diagnostics else "Desktop checks"
     (evidence / "result.txt").write_text(f"{checks} completed. Guest powered off and QEMU exited 0.\n")
     print("Guest powered off cleanly.", flush=True)

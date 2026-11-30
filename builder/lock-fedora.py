@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Resolve the live package set against Fedora 45 GA and print SHA256SUMS."""
+import argparse
 import os
 import tempfile
 from pathlib import Path
@@ -7,6 +8,9 @@ from pathlib import Path
 import libdnf5
 
 builder = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser()
+parser.add_argument("--installed", action="store_true")
+args = parser.parse_args()
 os.chdir(builder)
 with tempfile.TemporaryDirectory(dir="cache") as root:
     base = libdnf5.base.Base()
@@ -20,7 +24,10 @@ with tempfile.TemporaryDirectory(dir="cache") as root:
     sack.create_repos_from_file("/usr/share/dnf5/repos.d/fedora.repo")
     sack.load_repos(libdnf5.repo.Repo.Type_AVAILABLE)
     goal = libdnf5.base.Goal(base)
-    for line in Path("config/packages.conf").read_text().splitlines():
+    selection = Path("config/packages.conf").read_text()
+    if not args.installed:
+        selection += Path("config/live-packages.conf").read_text()
+    for line in selection.splitlines():
         if line and not line.startswith("#"):
             goal.add_install(line)
     transaction = goal.resolve()

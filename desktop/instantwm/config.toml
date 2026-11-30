@@ -1,7 +1,9 @@
+exec_once = ["swaybg -m fit -i /usr/share/plymouth/themes/silen/splash.png", "/usr/libexec/polkit-mate-authentication-agent-1"]
+
 [[keybinds]]
 modifiers = ["super"]
 key = "Return"
-action = { spawn = ["xterm"] }
+action = { spawn = ["foot"] }
 
 [[keybinds]]
 modifiers = ["super"]
