@@ -2,6 +2,7 @@
 
 **Reliable by default. Powerful when you want it.**
 
+( Older Screenshot will update soon )
 <p align="center">
   <img src="docs/images/silen-desktop.png" alt="The Silen Linux live desktop running InstantWM on Wayland" width="900">
 </p>
