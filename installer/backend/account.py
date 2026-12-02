@@ -1,5 +1,6 @@
 """Password hashing and the Fedora Anaconda account-label compatibility hook."""
 import ctypes
+import os
 import re
 
 
@@ -41,8 +42,11 @@ def fix_anaconda_account_labels():
         if root != "/mnt/sysroot":
             raise RuntimeError("Unexpected Anaconda account target")
         # shadow-utils 4.19+ skips SELinux labeling when invoked with -R.
-        # Relabel after useradd and before chpasswd reads the account database.
+        # Relabel the database and its persistent lock after useradd.
+        # chpasswd transitions to passwd_t and needs the lock and backups too.
         files = ["/etc/passwd", "/etc/shadow", "/etc/group", "/etc/gshadow"]
+        auxiliary = [path + "-" for path in files] + ["/etc/.pwd.lock"]
+        files.extend(path for path in auxiliary if os.path.lexists(root + path))
         if util.execWithRedirect("restorecon", ["-Fv", *files], root=root):
             raise RuntimeError("Could not restore SELinux labels on the target account files")
         set_password(username, password, is_crypted, lock, root)

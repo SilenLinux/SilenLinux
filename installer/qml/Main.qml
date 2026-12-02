@@ -348,7 +348,7 @@ ApplicationWindow {
         clip: true
         background: Rectangle { color: win.sidebar; border.color: win.border; radius: 5 }
         TextArea {
-            text: win.transcript
+            text: win.logsExpanded ? win.transcript : ""
             textFormat: TextEdit.PlainText
             readOnly: true
             wrapMode: TextEdit.Wrap

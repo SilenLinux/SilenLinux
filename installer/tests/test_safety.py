@@ -2,6 +2,7 @@
 import ctypes
 import subprocess
 import sys
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -173,11 +174,15 @@ class Safety(unittest.TestCase):
 
         users = SimpleNamespace(set_user_password=lambda *args: events.append(("password", *args)))
         util = SimpleNamespace(execWithRedirect=relabel)
-        with patch.dict(sys.modules, {"pyanaconda.core": SimpleNamespace(users=users, util=util)}):
+        with patch("account.os.path.lexists", return_value=True), \
+             patch.dict(sys.modules, {"pyanaconda.core": SimpleNamespace(users=users, util=util)}):
             fix_anaconda_account_labels()
-        users.set_user_password("observer", "fixture", True, False, "/mnt/sysroot")
+        with patch("account.os.path.lexists", return_value=True):
+            users.set_user_password("observer", "fixture", True, False, "/mnt/sysroot")
         self.assertEqual(events[0], ("restorecon", ["-Fv", "/etc/passwd", "/etc/shadow",
-                                                    "/etc/group", "/etc/gshadow"], "/mnt/sysroot"))
+                                                    "/etc/group", "/etc/gshadow",
+                                                    "/etc/passwd-", "/etc/shadow-", "/etc/group-",
+                                                    "/etc/gshadow-", "/etc/.pwd.lock"], "/mnt/sysroot"))
         self.assertEqual(events[1][0], "password")
         status = 1
         with self.assertRaises(RuntimeError):
@@ -200,6 +205,20 @@ class Safety(unittest.TestCase):
                        None, "fixture")
         self.assertIn("[redacted]", log.call_args.args[0])
         self.assertNotIn("fixture", log.call_args.args[0])
+
+    def test_anaconda_exit_with_inherited_output(self):
+        # The helper inherits the pipe until the temporary directory goes away.
+        with tempfile.TemporaryDirectory() as work:
+            helper = ("import os,sys,time; start=time.monotonic()\n"
+                      "while os.path.isdir(sys.argv[1]) and time.monotonic()-start<5: time.sleep(.02)")
+            command = [sys.executable, "-c",
+                       "import subprocess,sys; subprocess.Popen(sys.argv[1:]); "
+                       "sys.stdout.write('Unable to set password for new user: status=1')",
+                       sys.executable, "-c", helper, work]
+            start = time.monotonic()
+            with patch("install.log"), self.assertRaisesRegex(ValueError, "could not set"):
+                run_logged(command, None, "fixture")
+            self.assertLess(time.monotonic() - start, 3)
 
     def test_anaconda_uses_live_session_bus(self):
         with tempfile.TemporaryDirectory() as work:

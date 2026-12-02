@@ -5,6 +5,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QTest>
+#include <QElapsedTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QQuickItem>
@@ -28,6 +29,14 @@ int main(int argc, char **argv) {
   window->showNormal();
   if (!QTest::qWaitForWindowExposed(window))
     fprintf(stderr, "window did not become exposed\n");
+  QElapsedTimer logTimer;
+  logTimer.start();
+  for (int i = 0; i < 1000; ++i) {
+    emit controller.message(QString(150, 'x') + "\n");
+    QCoreApplication::processEvents();
+  }
+  if (logTimer.elapsed() > 15000)
+    throw std::runtime_error("collapsed log blocked the interface");
   QVariantList disks;
   QVariantMap available;
   available["name"] = "vda";

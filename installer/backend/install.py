@@ -8,6 +8,7 @@ import os
 import pwd
 from pathlib import Path
 import re
+import selectors
 import shutil
 import stat
 import subprocess
@@ -426,21 +427,46 @@ def anaconda_progress(line):
 
 
 def run_logged(command, env, password_hash):
-    process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, text=True,
-                               errors="replace", bufsize=1)
-    if process.stdout is None:
-        raise ValueError("Could not capture the installation output")
     account_failure = False
-    with process.stdout:
-        for line in process.stdout:
-            line = line.replace(password_hash, "[redacted]")
-            if event := anaconda_progress(line):
-                progress(*event)
-            if "Unable to set password for new user" in line:
-                account_failure = True
-            log(line)
-    status = process.wait()
+
+    def record(raw):
+        nonlocal account_failure
+        line = raw.decode("utf-8", errors="replace").replace(password_hash, "[redacted]")
+        if event := anaconda_progress(line):
+            progress(*event)
+        if "Unable to set password for new user" in line:
+            account_failure = True
+        log(line)
+
+    with subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT) as process, selectors.DefaultSelector() as selector:
+        fd = process.stdout.fileno()
+        os.set_blocking(fd, False)
+        selector.register(fd, selectors.EVENT_READ)
+        pending = bytearray()
+
+        def consume(chunk):
+            pending.extend(chunk)
+            lines = pending.split(b"\n")
+            pending[:] = lines.pop()
+            for line in lines:
+                record(line)
+
+        while process.poll() is None:
+            if selector.select(timeout=0.25):
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                consume(chunk)
+        status = process.wait()
+        # A surviving helper can inherit stdout. Drain queued output without
+        # waiting for that helper to close its copy of the pipe.
+        try:
+            consume(os.read(fd, fcntl.fcntl(fd, fcntl.F_GETPIPE_SZ)))
+        except BlockingIOError:
+            pass
+        if pending:
+            record(pending)
     if account_failure:
         raise ValueError("Anaconda could not set the account password. See the installation log for details")
     if status:
