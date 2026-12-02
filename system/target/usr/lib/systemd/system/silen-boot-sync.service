@@ -1,5 +1,5 @@
 [Unit]
-Description=Silen Linux EFI boot entry synchronization
+Description=Synchronize Silen Linux branding and EFI files
 After=local-fs.target
 Before=display-manager.service
 ConditionPathExists=/sys/firmware/efi

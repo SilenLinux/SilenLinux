@@ -1,0 +1,15 @@
+[Unit]
+Description=Watch Fedora EFI and release files for Silen updates
+RequiresMountsFor=/boot/efi
+ConditionPathIsMountPoint=/boot/efi
+
+[Path]
+PathChanged=/etc/os-release
+PathChanged=/usr/lib/os-release
+PathChanged=/boot/efi/EFI/fedora/grub.cfg
+PathChanged=/boot/efi/EFI/fedora/grubx64.efi
+PathChanged=/boot/efi/EFI/fedora/shimx64.efi
+PathChanged=/boot/efi/EFI/fedora/mmx64.efi
+
+[Install]
+WantedBy=multi-user.target

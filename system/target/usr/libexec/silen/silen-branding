@@ -1,0 +1,15 @@
+#!/bin/bash
+set -Eeuo pipefail
+
+source_file=/usr/share/silen/os-release
+[[ -s $source_file ]]
+for destination in /etc/os-release /usr/lib/os-release; do
+    if [[ -L $destination ]] || ! cmp -s "$source_file" "$destination"; then
+        temporary=$(mktemp "${destination}.XXXXXXXX")
+        trap 'unlink "$temporary"' EXIT
+        install -m0644 "$source_file" "$temporary"
+        mv -fT "$temporary" "$destination"
+        trap - EXIT
+        if command -v restorecon >/dev/null; then restorecon "$destination"; fi
+    fi
+done

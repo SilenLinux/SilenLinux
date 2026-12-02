@@ -9,6 +9,7 @@ import pwd
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,8 @@ from pykickstart.parser import KickstartParser
 from pykickstart.version import makeVersion
 
 sys.path.insert(0, "/usr/libexec/silen")
-from target import inventory, live_disk_name
+from account import hash_password, password_bytes
+from target import DEVICE, disk_sequence, inventory
 
 DATA = Path("/usr/share/silen/install")
 REPO = "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/"
@@ -27,7 +29,7 @@ KEY = "/usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-primary"
 USER_AGENT = "Silen-Installer/0.1"
 LOG_PATH = Path("/var/log/silen-install.log")
 LOG_DIR = Path("/var/log/silen-install")
-FIELDS = ("user", "host", "full", "serial", "password",
+FIELDS = ("user", "host", "full", "serial", "disk", "diskseq", "password",
           "lang", "layout", "zone")
 LANGUAGE_LOCALES = {"en": "en_US.UTF-8", "de": "de_DE.UTF-8",
                     "fr": "fr_FR.UTF-8"}
@@ -37,8 +39,30 @@ ANACONDA_LOGS = ("anaconda.log", "storage.log", "packaging.log",
                  "program.log", "dnf.log", "yum.log")
 PROGRESS_PREFIX = "@@SILEN_PROGRESS@@"
 ANACONDA_PROGRESS = re.compile(r"Installing\s+\S+\s+\((\d+)/(\d+)\)")
-_progress_percent = -1
+ANACONDA_STAGES = {
+    "Setting up the installation environment": "Setting up the installation environment",
+    "Configuring storage": "Configuring storage",
+    "Installing the software": "Preparing to install packages",
+    "Installing boot loader": "Installing the boot loader",
+    "Performing post-installation setup tasks": "Running post-installation setup",
+    "Importing certificates": "Importing certificates",
+    "Configuring installed system": "Configuring the installed system",
+    "Writing network configuration": "Writing network configuration",
+    "Creating users": "Creating the administrator account",
+    "Generating initramfs": "Generating initramfs",
+    "Running post-installation scripts": "Applying Silen system settings",
+    "Finalizing installation": "Finalizing the installed system",
+}
 SITECUSTOMIZE = """\
+import sys
+
+if sys.orig_argv[-2:] == ["-m", "pyanaconda.modules.users"]:
+    try:
+        from account import fix_anaconda_account_labels
+        fix_anaconda_account_labels()
+    except Exception:
+        raise SystemExit("Could not initialize the Silen Anaconda account handler")
+
 try:
     import gi
     gi.require_version("BlockDev", "3.0")
@@ -59,19 +83,25 @@ if _missing_lvm:
             except TypeError:
                 pass
         lvm.lvm_dbusd_refresh = _safe_refresh
-# Anaconda forces BOOT_ISO unless --liveinst is used, but --liveinst ignores
-# an explicit kickstart. Mark the configuration as a live OS after its CLI
-# options are applied so the exit handler returns to the live desktop instead
-# of rebooting the machine.
-try:
-    from pyanaconda.core.configuration.anaconda import AnacondaConfiguration
-    _silen_set_from_opts = AnacondaConfiguration.set_from_opts
-    def _silen_live_set_from_opts(self, opts):
-        _silen_set_from_opts(self, opts)
-        self.system._set_option("type", "LIVE_OS")
-    AnacondaConfiguration.set_from_opts = _silen_live_set_from_opts
-except Exception:
-    pass
+"""
+ANACONDA_ENTRY = """\
+import runpy
+import sys
+from pyanaconda.core.configuration.anaconda import AnacondaConfiguration, conf
+
+# Keep the explicit Kickstart and RPM payload. --liveinst would bypass both.
+set_from_opts = AnacondaConfiguration.set_from_opts
+type(conf.system).can_reboot = property(lambda self: False)
+
+def set_live_options(self, opts):
+    set_from_opts(self, opts)
+    self.system._set_option("type", "LIVE_OS")
+    if not self.system._is_live_os or self.system.can_reboot:
+        raise RuntimeError("Could not prevent Anaconda from rebooting")
+
+AnacondaConfiguration.set_from_opts = set_live_options
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
 
@@ -105,18 +135,14 @@ def selected_packages(language=""):
     return list(dict.fromkeys(packages))
 
 
-def progress(stage, percent, detail=""):
-    global _progress_percent
-    percent = max(0, min(100, int(percent)))
-    if percent < _progress_percent:
-        return
-    _progress_percent = percent
+def progress(stage, completed=None, total=None):
     log(PROGRESS_PREFIX + " " + json.dumps(
-        {"stage": stage, "percent": percent, "detail": detail},
+        {"stage": stage, "completed": completed, "total": total},
         ensure_ascii=False, separators=(",", ":")))
 
 
-def preserve_anaconda_logs():
+def preserve_anaconda_logs(password_hash):
+    encoded_hash = password_hash.encode("ascii")
     try:
         LOG_DIR.mkdir(mode=0o755, exist_ok=True)
         LOG_DIR.chmod(0o755)
@@ -125,10 +151,15 @@ def preserve_anaconda_logs():
     saved = False
     for name in ANACONDA_LOGS:
         source = Path("/tmp")/name
-        if not source.is_file():
-            continue
         try:
-            shutil.copyfile(source, LOG_DIR/name)
+            fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if info.st_uid != 0 or not stat.S_ISREG(info.st_mode):
+                    continue
+                with (LOG_DIR/name).open("wb") as destination:
+                    for line in stream:
+                        destination.write(line.replace(encoded_hash, b"[redacted]"))
             (LOG_DIR/name).chmod(0o644)
             saved = True
         except OSError:
@@ -213,6 +244,9 @@ def validate(data):
                            "full":r"[\w .'-]{1,64}", "serial":r"[A-Za-z0-9_.-]{1,100}"}.items():
         require(re.fullmatch(pattern, data[field]), "Invalid " + field)
     require(data["full"].strip(), "Full name is empty")
+    require(DEVICE.fullmatch(data["disk"]) and
+            re.fullmatch(r"[1-9][0-9]{0,19}", data["diskseq"]),
+            "Invalid disk identity")
     require(data["user"] not in {u.pw_name for u in pwd.getpwall()}, "Reserved username")
     language = data.get("language")
     if language is None:
@@ -227,20 +261,24 @@ def validate(data):
             "Invalid localization")
     require(re.fullmatch(r"[A-Za-z0-9_+./-]+", data["zone"]) and
             (Path("/usr/share/zoneinfo") / data["zone"]).is_file() and ".." not in data["zone"] and not data["zone"].startswith("/"), "Invalid time zone")
-    require(1 <= len(data["password"]) <= 4096
-            and not any(ord(c)<32 or ord(c)==127 for c in data["password"]), "Password invalid")
+    password_bytes(data["password"])
 
 
-def check_disk(serial):
-    require(Path("/sys/firmware/efi").is_dir() and "rd.live.image" in Path("/proc/cmdline").read_text().split(), "Requires the UEFI live system")
+def check_disk(serial, disk, sequence):
+    firmware = Path("/sys/firmware/efi")
+    require(firmware.is_dir() and "rd.live.image" in Path("/proc/cmdline").read_text().split(),
+            "Requires the UEFI live system")
+    require((firmware / "fw_platform_size").read_text().strip() == "64",
+            "Requires 64-bit UEFI firmware")
     rows = inventory()
-    candidates = [r for r in rows if r["available"] and r["serial"] == serial]
-    require(len(candidates)==1, "Disk absent, unsafe or ambiguous")
-    require(not candidates[0].get("live") and candidates[0]["name"] != live_disk_name(), "Live medium cannot be the installation target")
-    dev = candidates[0]["name"]
-    fd = os.open("/dev/"+dev, os.O_RDONLY | os.O_EXCL | os.O_NOFOLLOW)
-    os.close(fd)
-    return dev
+    require(any(r["available"] and not r["live"] and r["serial"] == serial
+                and r["name"] == disk and r["diskseq"] == sequence for r in rows),
+            "Selected disk changed, is in use, or could not be verified")
+    fd = os.open("/dev/" + disk, os.O_RDONLY | os.O_EXCL | os.O_NOFOLLOW)
+    try:
+        require(disk_sequence(disk) == sequence, "Selected disk changed")
+    finally:
+        os.close(fd)
 
 
 def fetch(item, cache):
@@ -288,14 +326,28 @@ firstboot --disable
 %packages --nocore --exclude-weakdeps
 {packages}
 %end
-%post --nochroot --erroronfail
-cp -a --remove-destination /usr/share/silen/install/root/. /mnt/sysroot/
+%pre --erroronfail
+test "$(cat /sys/class/block/{disk}/diskseq)" = "{d['diskseq']}"
 %end
-%post --erroronfail
+%post --nochroot --erroronfail
+set -eu
+for mountpoint in /mnt/sysroot /mnt/sysroot/boot /mnt/sysroot/boot/efi; do
+    source=$(findmnt -rn -o SOURCE --mountpoint "$mountpoint")
+    test "$(lsblk -dnro PKNAME "$source")" = "{disk}"
+done
+test "$(cat /sys/class/block/{disk}/diskseq)" = "{d['diskseq']}"
+cp -a --no-preserve=ownership --remove-destination /usr/share/silen/install/root/. /mnt/sysroot/
+%end
+%post --erroronfail --interpreter=/bin/bash
+set -eu
 printf '\n[keyboard]\nlayouts = [{{ name = "{d['layout']}" }}]\n' >> /etc/skel/.config/instantwm/config.toml
 usermod --comment "{d['full']}" {d['user']}
 cp -a /etc/skel/. /home/{d['user']}/
 chown -R {d['user']}:{d['user']} /home/{d['user']}
+test "$(getent passwd {d['user']} | cut -d: -f6)" = "/home/{d['user']}"
+test "$(stat -c '%U:%G' /home/{d['user']})" = "{d['user']}:{d['user']}"
+id -nG {d['user']} | tr ' ' '\n' | grep -Fxq wheel
+sudo -l -U {d['user']} -- /usr/bin/id >/dev/null
 printf 'LANG={d['lang']}\nLANGUAGE={d.get('language', 'en')}\n' > /etc/locale.conf
 chown root:root /etc/locale.conf
 chmod 0644 /etc/locale.conf
@@ -310,17 +362,29 @@ test -s /boot/efi/EFI/fedora/shimx64.efi
 test -s /boot/efi/EFI/silen/grubx64.efi
 test -s /boot/efi/EFI/silen/shimx64.efi
 test -s /boot/grub2/grub.cfg
-test -n "$(ls /boot/loader/entries/*.conf)"
-test -n "$(ls /boot/initramfs-*.img)"
+compgen -G '/boot/loader/entries/*.conf' >/dev/null
+compgen -G '/boot/initramfs-*.img' >/dev/null
 test -s /etc/fstab
+cmp -s /etc/os-release /usr/share/silen/os-release
+cmp -s /usr/lib/os-release /usr/share/silen/os-release
+test -x /etc/kernel/install.d/19-silen-branding.install
 test -s /etc/locale.conf
 test "$(stat -c '%a %U:%G' /etc/locale.conf)" = "644 root:root"
-test -L /etc/resolv.conf
-test -L /etc/systemd/system/multi-user.target.wants/silen-boot-sync.service
+locale -a | grep -Fxq '{d["lang"].removesuffix(".UTF-8")}.utf8'
+test "$(readlink /etc/resolv.conf)" = ../run/systemd/resolve/stub-resolv.conf
+for unit in NetworkManager.service systemd-resolved.service sddm.service silen-boot-sync.service silen-boot-sync.path; do
+    systemctl is-enabled --quiet "$unit"
+done
 touch /var/lib/silen-install-verified
 %end
 %post --nochroot --erroronfail
-test -f /mnt/sysroot/var/lib/silen-install-verified && touch {work}/verified
+set -eu
+test -f /mnt/sysroot/var/lib/silen-install-verified
+awk -F: 'NR == 1 {{ expected = $0; next }}
+    $1 == "{d['user']}" {{ user_ok = ($2 == expected) }}
+    $1 == "root" {{ root_locked = ($2 ~ /^[!*]/) }}
+    END {{ exit !(user_ok && root_locked) }}' {work}/account.hash /mnt/sysroot/etc/shadow
+touch {work}/verified
 %end
 """
 
@@ -329,12 +393,18 @@ def anaconda_command(ks):
     compat = ks.parent / "compat"
     compat.mkdir(exist_ok=True)
     (compat / "sitecustomize.py").write_text(SITECUSTOMIZE)
-    command = ["anaconda", "--profile", "fedora", "--text",
-               "--noninteractive", "--nosave", "all", "--kickstart", str(ks)]
+    shutil.copyfile(Path(__file__).with_name("account.py"), compat / "account.py")
+    entry = ks.parent / "silen-anaconda.py"
+    entry.write_text(ANACONDA_ENTRY)
+    command = ["/usr/bin/python3", str(entry), "/usr/bin/anaconda",
+               "--profile", "fedora", "--text", "--noninteractive",
+               "--noeject", "--nosave", "all", "--kickstart", str(ks)]
     env = os.environ.copy()
     for name in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "QT_QPA_PLATFORM"):
         env.pop(name, None)
-    env["PYTHONPATH"] = str(compat) + (":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    env["PYTHONPATH"] = str(compat)
+    env["LC_ALL"] = "C.UTF-8"
+    env["GRUB_DISABLE_OS_PROBER"] = "true"
     uid = env.get("PKEXEC_UID", "")
     bus = Path(f"/run/user/{uid}/bus")
     if uid.isdigit() and bus.is_socket():
@@ -344,35 +414,49 @@ def anaconda_command(ks):
     return ["dbus-run-session", "--", *command], env
 
 
-def run_logged(command, env):
+def anaconda_progress(line):
+    line = line.strip()
+    if match := ANACONDA_PROGRESS.fullmatch(line):
+        completed, total = map(int, match.groups())
+        if 0 < completed <= total:
+            return "Installing packages", completed, total
+    elif line in ANACONDA_STAGES:
+        return (ANACONDA_STAGES[line],)
+    return None
+
+
+def run_logged(command, env, password_hash):
     process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True,
                                errors="replace", bufsize=1)
     if process.stdout is None:
         raise ValueError("Could not capture the installation output")
-    for line in process.stdout:
-        match = ANACONDA_PROGRESS.search(line)
-        if match:
-            done, total = (int(value) for value in match.groups())
-            if total > 0:
-                progress("Installing packages",
-                         40 + int(52 * done / total),
-                         f"{done}/{total} packages")
-        elif "Running post-installation scripts" in line:
-            progress("Configuring the installed system", 93)
-        log(line)
-    if process.wait():
-        raise subprocess.CalledProcessError(process.returncode, command)
+    account_failure = False
+    with process.stdout:
+        for line in process.stdout:
+            line = line.replace(password_hash, "[redacted]")
+            if event := anaconda_progress(line):
+                progress(*event)
+            if "Unable to set password for new user" in line:
+                account_failure = True
+            log(line)
+    status = process.wait()
+    if account_failure:
+        raise ValueError("Anaconda could not set the account password. See the installation log for details")
+    if status:
+        raise subprocess.CalledProcessError(status, command)
 
 
 def run(d, work, repo):
-    progress("Validating installation settings", 1)
+    progress("Validating installation settings")
     validate(d)
-    progress("Checking the installation disk", 3)
-    disk=check_disk(d["serial"])
+    password_hash = hash_password(d.pop("password"))
+    progress("Checking the installation disk")
+    disk = d["disk"]
+    check_disk(d["serial"], disk, d["diskseq"])
     items=[line.split() for line in (DATA/"target.sha256").read_text().splitlines()
            if line.strip()]
-    progress("Downloading packages", 5)
+    progress("Downloading packages", 0, len(items))
     log("Downloading signed Fedora packages")
     paths=[]
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
@@ -380,58 +464,63 @@ def run(d, work, repo):
         for future in concurrent.futures.as_completed(futures):
             paths.append(future.result())
             log(f"Downloaded {len(paths)}/{len(items)} packages")
-            progress("Downloading packages",
-                     5 + int(22 * len(paths) / max(1, len(items))),
-                     f"{len(paths)}/{len(items)} packages")
-    progress("Verifying package signatures", 29)
+            progress("Downloading packages", len(paths), len(items))
+    progress("Verifying package signatures")
     db=work/"keys"
     db.mkdir()
     subprocess.run(["rpmkeys","--dbpath",db,"--import",KEY],check=True)
     subprocess.run(["rpmkeys","--dbpath",db,"--define","_pkgverify_level signature","--checksig",*paths],check=True)
-    progress("Preparing the local package repository", 32)
+    progress("Preparing the local package repository")
     for p in (DATA/"rpms").glob("*.rpm"):
         (repo/p.name).symlink_to(p)
     subprocess.run(["createrepo_c",repo],check=True)
     packages = selected_packages(d.get("language", ""))
-    progress("Checking package availability", 35)
+    progress("Checking package availability")
     package_preflight(repo, work, packages)
-    password=subprocess.check_output(["openssl","passwd","-6","-stdin"],input=d.pop("password")+"\n",text=True).strip()
-    ks=work/"install.ks"
-    ks.write_text(kickstart(d, disk, repo, work, password))
-    ks.chmod(0o600)
-    KickstartParser(makeVersion()).readKickstart(str(ks))
-    require(check_disk(d["serial"])==disk, "Target changed during download")
-    progress("Installing Silen Linux", 38)
+    with (work / "account.hash").open("x", encoding="ascii") as credential:
+        credential.write(password_hash + "\n")
+    ks = work / "install.ks"
+    with ks.open("x", encoding="utf-8") as config:
+        config.write(kickstart(d, disk, repo, work, password_hash))
+    try:
+        KickstartParser(makeVersion()).readKickstart(str(ks))
+    except Exception:
+        raise ValueError("Could not validate the generated installation configuration") from None
+    check_disk(d["serial"], disk, d["diskseq"])
+    progress("Starting Anaconda")
     log("Installing Silen Linux with Anaconda")
     command, env = anaconda_command(ks)
     try:
-        run_logged(command, env)
+        run_logged(command, env, password_hash)
     finally:
-        preserve_anaconda_logs()
-    progress("Verifying the installed system", 98)
+        preserve_anaconda_logs(password_hash)
+    progress("Verifying the installed system")
     require((work/"verified").exists(),"Installed system could not be verified")
     log("Installation verified successfully")
-    progress("Installation complete", 100)
 
 
 if __name__=="__main__":
     try:
         require(os.geteuid()==0 and len(sys.argv)==1 and os.environ.get("PKEXEC_UID"),"Authentication required")
         os.umask(0o077)
-        try:
-            LOG_PATH.write_text(
-                "Silen Linux installation log\n"
-                f"Started: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n",
-                encoding="utf-8")
-            LOG_PATH.chmod(0o644)
-        except OSError:
-            pass
         with open("/run/silen-install.lock","w") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            try:
+                LOG_PATH.write_text(
+                    "Silen Linux installation log\n"
+                    f"Started: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n",
+                    encoding="utf-8")
+                LOG_PATH.chmod(0o644)
+            except OSError:
+                pass
             with tempfile.TemporaryDirectory(prefix="silen-install-",dir="/run") as work:
                 with tempfile.TemporaryDirectory(prefix="silen-packages-", dir="/tmp") as repo:
                     log("Starting Silen Linux installation")
-                    run(json.loads(sys.stdin.buffer.readline(16384)), Path(work), Path(repo))
+                    try:
+                        request = json.loads(sys.stdin.buffer.readline(32768))
+                    except (UnicodeError, ValueError):
+                        raise ValueError("Invalid installation request") from None
+                    run(request, Path(work), Path(repo))
     except Exception as error:
         if isinstance(error, subprocess.CalledProcessError):
             detail = f"{Path(error.cmd[0]).name} exited with status {error.returncode}"

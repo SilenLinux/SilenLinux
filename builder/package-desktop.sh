@@ -21,4 +21,5 @@ rpmbuild -ba --define "_tmppath %{_topdir}/tmp" --define "_topdir $PWD/cache/rpm
 }
 build_rpm "$spec"
 tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -C .. -czf "$sources/installer.tar.gz" installer
+install -m644 ../branding/plymouth/installer-pic.png "$sources/installer-pic.png"
 build_rpm ../packages/silen-installer.spec

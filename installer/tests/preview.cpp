@@ -3,7 +3,6 @@
 #include <QDir>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
-#include <QQmlContext>
 #include <QQuickWindow>
 #include <QTest>
 #include <QVariantList>
@@ -15,19 +14,18 @@
 
 int main(int argc, char **argv) {
   QGuiApplication app(argc, argv);
-  if (argc != 3)
-    return 2; // output directory, source branding PNG
+  if (argc != 2)
+    return 2; // output directory
   Controller controller;
   controller.setOnlineForTest(false);
   QQmlApplicationEngine engine;
-  engine.rootContext()->setContextProperty("installer", &controller);
-  engine.rootContext()->setContextProperty(
-      "splashArtwork",
-      QUrl::fromLocalFile(QFileInfo(argv[2]).absoluteFilePath()));
+  QSignalSpy qmlWarnings(&engine, &QQmlEngine::warnings);
+  engine.setInitialProperties({{"installer", QVariant::fromValue(&controller)}});
   engine.load(QUrl("qrc:/qml/Main.qml"));
   if (engine.rootObjects().isEmpty())
     return 1;
   auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+  window->showNormal();
   if (!QTest::qWaitForWindowExposed(window))
     fprintf(stderr, "window did not become exposed\n");
   QVariantList disks;
@@ -35,6 +33,7 @@ int main(int argc, char **argv) {
   available["name"] = "vda";
   available["path"] = "/dev/vda";
   available["serial"] = "TEST_DISK";
+  available["diskseq"] = "7";
   available["label"] = "/dev/vda  ·  Test Disk  ·  32.0 GiB";
   available["model"] = "Test Disk";
   available["capacity"] = "32.0 GiB";
@@ -43,8 +42,12 @@ int main(int argc, char **argv) {
   blocked["name"] = "sdb";
   blocked["path"] = "/dev/sdb";
   blocked["serial"] = "LIVE_USB";
+  blocked["diskseq"] = "8";
   blocked["label"] = "/dev/sdb  ·  Live USB  ·  16.0 GiB";
   blocked["available"] = false;
+  blocked["live"] = true;
+  blocked["model"] = "Live USB";
+  blocked["capacity"] = "16.0 GiB";
   blocked["reason"] = "Live installation medium";
   disks << available << blocked;
   controller.setDisksForTest(disks);
@@ -55,12 +58,28 @@ int main(int argc, char **argv) {
   auto editable = [&](const char *id, QString text) {
     window->findChild<QObject *>(id)->setProperty("text", text);
   };
-  for (int page = 0; page <= 7; ++page) {
+  for (int page = 0; page <= 6; ++page) {
     window->setProperty("step", page);
     QTest::qWait(120);
-    if (page == 1 && !controller.online() && next->property("enabled").toBool())
-      throw std::runtime_error("offline continuation enabled");
-    if (page == 3) {
+    if (page == 0) {
+      if (next->property("enabled").toBool())
+        throw std::runtime_error("offline continuation enabled");
+      auto *art = window->findChild<QObject *>("welcomeArt");
+      if (!art || art->property("status").toInt() != 1)
+        throw std::runtime_error("packaged welcome image failed to load");
+    }
+    if (page == 1) {
+      auto *picker = window->findChild<QObject *>("zonePicker");
+      QMetaObject::invokeMethod(picker, "click");
+      QTest::qWait(100);
+      editable("zoneSearch", "berlin");
+      if (window->findChild<QObject *>("zoneList")->property("count").toInt() == 0)
+        throw std::runtime_error("time zone search did not return Berlin");
+      QMetaObject::invokeMethod(window->findChild<QObject *>("zoneSearch"), "accepted");
+      if (window->property("timeZone").toString() != "Europe/Berlin")
+        throw std::runtime_error("time zone was not selected");
+    }
+    if (page == 2) {
       if (next->property("enabled").toBool())
         throw std::runtime_error("blank account accepted");
       editable("full", "Silen Tester");
@@ -85,7 +104,7 @@ int main(int argc, char **argv) {
       if (warning->property("visible").toBool())
         throw std::runtime_error("password warning persisted");
     }
-    if (page == 4) {
+    if (page == 3) {
       auto *list = window->findChild<QObject *>("diskList");
       auto *li = qobject_cast<QQuickItem *>(list);
       QList<QQuickItem *> choices;
@@ -119,7 +138,7 @@ int main(int argc, char **argv) {
       if (window->property("serial").toString() != "TEST_DISK")
         throw std::runtime_error("unavailable disk was selected");
     }
-    if (page == 5) {
+    if (page == 4) {
       if (window->findChild<QObject *>("confirm"))
         throw std::runtime_error("typed disk confirmation field still present");
       if (next->property("enabled").toBool())
@@ -159,7 +178,7 @@ int main(int argc, char **argv) {
       QTest::qWait(120);
       if (dialog->property("visible").toBool())
         throw std::runtime_error("cancel did not close the dialog");
-      if (window->property("step").toInt() != 5 || window->property("busy").toBool())
+      if (window->property("step").toInt() != 4 || window->property("busy").toBool())
         throw std::runtime_error("cancel changed installation state");
       if (window->property("serial").toString() != "TEST_DISK")
         throw std::runtime_error("cancel changed the selected disk");
@@ -175,17 +194,52 @@ int main(int argc, char **argv) {
         throw std::runtime_error("install button did not request installation");
       const QVariantMap request = requested.takeFirst().at(0).toMap();
       if (request.value("serial").toString() != "TEST_DISK" ||
+          request.value("disk").toString() != "vda" ||
+          request.value("diskseq").toString() != "7" ||
           request.value("user").toString() != "observer" ||
           request.value("host").toString() != "observatory")
         throw std::runtime_error("install request did not match the form");
-      if (window->property("step").toInt() != 6 || !window->property("busy").toBool())
+      if (window->property("step").toInt() != 5 || !window->property("busy").toBool())
         throw std::runtime_error("install request did not enter progress");
-      window->setProperty("busy", false);
-      window->setProperty("step", 5);
+      controller.receiveBackendLineForTest(R"(@@SILEN_PROGRESS@@ {"stage":"Installing packages","completed":607,"total":607})");
+      QTest::qWait(100);
+      auto *count = window->findChild<QObject *>("packageCount");
+      if (!count || count->property("text").toString() != "607 / 607 packages")
+        throw std::runtime_error("measured package count was not shown");
+      if (!window->grabWindow().save(out.filePath("progress-packages.png")))
+        return 1;
+      controller.receiveBackendLineForTest(R"(@@SILEN_PROGRESS@@ {"stage":"Creating the administrator account","completed":null,"total":null})");
+      if (count->property("visible").toBool() ||
+          !window->findChild<QObject *>("installProgress")->property("indeterminate").toBool())
+        throw std::runtime_error("package counter persisted into account creation");
+      emit controller.completed(false);
+      if (window->property("step").toInt() != 6 || window->property("busy").toBool() ||
+          window->property("success").toBool())
+        throw std::runtime_error("failure did not update the completion page");
+      QTest::qWait(100);
+      if (!window->grabWindow().save(out.filePath("completion-failed.png")))
+        return 1;
+      emit controller.completed(true);
+      if (!window->property("success").toBool())
+        throw std::runtime_error("success did not update the completion page");
+      emit controller.rebootFailed();
+      if (window->property("failureMessage").toString().isEmpty())
+        throw std::runtime_error("reboot refusal did not update the completion page");
+      window->setProperty("failureMessage", "");
+      window->setProperty("step", 4);
     }
     if (!window->grabWindow().save(
             out.filePath(QString("page-%1.png").arg(page + 1))))
       return 1;
   }
+  window->resize(520, 380);
+  for (int page = 0; page <= 6; ++page) {
+    window->setProperty("step", page);
+    QTest::qWait(100);
+    if (!window->grabWindow().save(out.filePath(QString("compact-%1.png").arg(page + 1))))
+      return 1;
+  }
+  if (!qmlWarnings.isEmpty())
+    throw std::runtime_error("QML emitted runtime warnings");
   return 0;
 }

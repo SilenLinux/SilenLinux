@@ -27,7 +27,7 @@ install)
     install -Dm644 /src/desktop/instantwm/silen-instantwm.desktop "$root/usr/share/wayland-sessions/silen-instantwm.desktop"
     install -Dm644 /src/branding/fastfetch.txt "$root/usr/share/silen/fastfetch.txt"
     install -d "$root/usr/share/plymouth/themes/silen"
-    install -m644 /src/branding/plymouth/* "$root/usr/share/plymouth/themes/silen/"
+    install -m644 /src/branding/plymouth/{silen.plymouth,silen.script,splash.png} "$root/usr/share/plymouth/themes/silen/"
     install -d "$root/usr/share/sddm/themes/silen"
     cp -a /src/branding/sddm/. "$root/usr/share/sddm/themes/silen/"
     # Build the persistent defaults from explicitly selected source files.
@@ -56,10 +56,17 @@ install)
         printf 'LOGO=silen\n'
         if [[ -n $support_end ]]; then printf 'SUPPORT_END=%s\n' "$support_end"; fi
     } > "$defaults/etc/os-release"
+    install -Dm644 "$defaults/etc/os-release" "$defaults/usr/share/silen/os-release"
     install -Dm644 "$defaults/etc/os-release" "$defaults/usr/lib/os-release"
     install -Dm644 /src/system/config/etc/motd "$defaults/etc/motd"
     cp -R --no-preserve=ownership /src/live/config/. "$root/"
     sed -i '/^exec_once = /s/]$/, "silen-installer"]/' "$root/etc/skel/.config/instantwm/config.toml"
+    cat >> "$root/etc/skel/.config/instantwm/config.toml" <<'EOF'
+
+[[rules]]
+class = "silen-installer"
+is_floating = "float_center"
+EOF
     touch "$root/run/silen-compose-root"
     chroot "$root" /bin/bash -s < /src/builder/configure-root.sh
     cp "$root"/usr/lib/modules/*/vmlinuz "$images/vmlinuz"

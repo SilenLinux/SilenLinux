@@ -84,19 +84,22 @@ Controller::Controller() {
   authorizationTimer = new QTimer(this);
   authorizationTimer->setSingleShot(true);
   connect(authorizationTimer, &QTimer::timeout, this, [this] {
-    emit message("Installation stopped: the authorization prompt did not "
-                 "complete. Use the live environment password shown in the "
-                 "sidebar, then retry.\n");
-    stopBackend();
-    reportInstall(false);
+    progressInfo = QStringLiteral("Complete or cancel the live authorization prompt.");
+    emit progressChanged();
   });
   progressTimer = new QTimer(this);
   progressTimer->setSingleShot(true);
   connect(progressTimer, &QTimer::timeout, this, [this] {
-    emit message("Installation stopped: the installer stopped responding. "
-                 "See /var/log/silen-install.log for details.\n");
-    stopBackend();
-    reportInstall(false);
+    progressInfo = QStringLiteral("Still waiting for the installer. See /var/log/silen-install.log for details.");
+    emit progressChanged();
+  });
+  connect(&rebootRequest, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+    if (error == QProcess::FailedToStart)
+      emit rebootFailed();
+  });
+  connect(&rebootRequest, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+    if (code != 0 || status != QProcess::NormalExit)
+      emit rebootFailed();
   });
 
   auto *timer = new QTimer(this);
@@ -157,14 +160,12 @@ QVariantList Controller::timeZones() const {
       const QString identifier = QString::fromUtf8(id);
       QStringList parts = identifier.split('/');
       const QString city = parts.takeLast().replace('_', ' ');
-      const QString country =
-          identifier == "UTC"
-              ? QStringLiteral("Coordinated Universal Time")
-              : QLocale::territoryToString(zone.territory());
-      const QString label =
-          country.isEmpty()
-              ? QString("%1 — %2").arg(identifier, city)
-              : QString("%1 — %2, %3").arg(identifier, city, country);
+      const QString country = zone.territory() != QLocale::AnyTerritory
+                                  ? QLocale::territoryToString(zone.territory())
+                                  : QString();
+      const QString label = identifier == "UTC"
+                                ? QStringLiteral("Coordinated Universal Time (UTC)")
+                                : country.isEmpty() ? city : QString("%1, %2").arg(city, country);
       result.append(QVariantMap{{QStringLiteral("id"), identifier},
                                   {QStringLiteral("label"), label}});
     }
@@ -338,9 +339,9 @@ QString Controller::accountError(QString full, QString user, QString host,
            .match(host)
            .hasMatch())
     return "Enter a valid hostname.";
-  if (pass.isEmpty() || pass.size() > 4096 ||
+  if (pass.isEmpty() || pass.toUtf8().size() > 511 ||
       pass.contains(QRegularExpression("[\\x00-\\x1f\\x7f]")))
-    return "Enter a password of up to 4096 printable characters.";
+    return "Use 1 to 511 UTF-8 bytes and avoid control characters.";
   return pass == confirm ? QString() : QString("The passwords must match.");
 }
 
@@ -350,10 +351,10 @@ void Controller::reportInstall(bool success) {
   installReported = true;
   authorizationTimer->stop();
   progressTimer->stop();
+  completedPackages = totalPackages = 0;
+  progressInfo.clear();
   if (success) {
-    percent = 100;
     stage = QStringLiteral("Installation complete");
-    progressInfo.clear();
   } else {
     stage = QStringLiteral("Installation failed");
   }
@@ -383,28 +384,26 @@ void Controller::handleBackendLine(const QByteArray &line) {
   if (error.error != QJsonParseError::NoError || !document.isObject())
     return;
   const QJsonObject object = document.object();
-  const int next = qBound(0, object.value("percent").toInt(percent), 100);
   const QString nextStage = object.value("stage").toString(stage);
-  const QString nextInfo = object.value("detail").toString();
-  if (next == percent && nextStage == stage && nextInfo == progressInfo)
+  const int total = qMax(0, object.value("total").toInt());
+  const int done = qBound(0, object.value("completed").toInt(), total);
+  if (done == completedPackages && total == totalPackages &&
+      nextStage == stage && progressInfo.isEmpty())
     return;
-  percent = next;
+  completedPackages = done;
+  totalPackages = total;
   stage = nextStage;
-  progressInfo = nextInfo;
+  progressInfo.clear();
   emit progressChanged();
 }
 
-bool Controller::reboot() {
-  if (backend.state() != QProcess::NotRunning)
-    return false;
-  return QProcess::startDetached("/usr/bin/systemctl", {"reboot"});
-}
-
-void Controller::stopBackend() {
-  if (backend.state() == QProcess::NotRunning)
+void Controller::reboot() {
+  if (backend.state() != QProcess::NotRunning ||
+      rebootRequest.state() != QProcess::NotRunning) {
+    emit rebootFailed();
     return;
-  backend.terminate();
-  QTimer::singleShot(5000, &backend, &QProcess::kill);
+  }
+  rebootRequest.start("/usr/bin/systemctl", {"reboot"});
 }
 
 void Controller::install(QVariantMap request) {
@@ -414,9 +413,11 @@ void Controller::install(QVariantMap request) {
     return;
   }
 #endif
+  if (backend.state() != QProcess::NotRunning)
+    return;
   installReported = false;
   backendBuffer.clear();
-  percent = 0;
+  completedPackages = totalPackages = 0;
   stage = QStringLiteral("Waiting for authorization");
   progressInfo.clear();
   emit progressChanged();
@@ -428,12 +429,9 @@ void Controller::install(QVariantMap request) {
     reportInstall(false);
     return;
   }
-  if (backend.state() != QProcess::NotRunning) {
-    emit message("Installation stopped: an installation is already running.\n");
-    reportInstall(false);
-    return;
-  }
-  if (request.value("serial").toString().isEmpty()) {
+  if (request.value("serial").toString().isEmpty() ||
+      request.value("disk").toString().isEmpty() ||
+      request.value("diskseq").toString().isEmpty()) {
     emit message("Installation stopped: select a disk before installing.\n");
     reportInstall(false);
     return;

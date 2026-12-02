@@ -34,9 +34,9 @@ fallbacks.
 
 The live image checks the Fedora 45 repository asynchronously, supports both
 Wi-Fi and Ethernet, and walks through localization (including a searchable
-timezone picker), account creation, and disk selection. Validation builds keep
-physical writes disabled until the disposable VM installation path has been
-fully validated.
+timezone picker), account creation, and disk selection. Installation erases
+the entire disk named in the final confirmation, including existing operating
+systems and their partitions.
 
 ## Basic InstantWM navigation
 
@@ -78,8 +78,9 @@ that file to `~/.config/instantwm/config.toml`.
 
 The installer starts on Welcome. Connect to the network first, then continue
 through localization, the user account, the destination disk, and the summary.
-The Internet page rechecks connectivity automatically and with its Refresh
-button. Ethernet connections are detected without any setup.
+Welcome shows whether the installation repository is reachable. It rechecks
+automatically, and **Check again** runs an immediate check. Ethernet
+connections are detected without any setup.
 
 ## Release
 
@@ -89,5 +90,4 @@ made during the live session are discarded at shutdown.
 
 
 See [building](docs/building.md), [architecture](docs/architecture.md), and
-[package selection](docs/packages.md). Installer development and lightweight
-preview instructions are in [installer/README.md](installer/README.md).
+[package selection](docs/packages.md).

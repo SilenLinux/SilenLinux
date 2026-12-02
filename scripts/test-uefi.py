@@ -129,10 +129,13 @@ def run(iso, logdir, tmp, diagnostics, install=False, source_backend=False):
             "-qmp", f"unix:{tmp}/qmp,server=on,wait=off", "-serial", f"unix:{tmp}/serial,server=on,wait=off"]
     if source_backend:
         if not install: raise ValueError("--test-backend-source requires --install")
-        for script in ("install","target"):
+        for script in ("install", "target", "account"):
             args.extend(["-fw_cfg",f"name=opt/silen-test/{script},file={ROOT}/installer/backend/{script}.py"])
         for config in ("target.sha256","packages.conf"):
             args.extend(["-fw_cfg",f"name=opt/silen-test/{config},file={ROOT}/builder/config/{config}"])
+        for path in ("usr/libexec/silen/silen-boot-sync", "usr/libexec/silen/silen-finalize", "usr/libexec/silen/silen-branding",
+                     "usr/lib/systemd/system/silen-boot-sync.path"):
+            args.extend(["-fw_cfg", f"name=opt/silen-test/{Path(path).name},file={ROOT}/system/target/{path}"])
     if install:
         disk = logdir / "destination.qcow2"
         subprocess.run(["qemu-img", "create", "-f", "qcow2", disk, "22G"], check=True)
@@ -154,24 +157,16 @@ def run(iso, logdir, tmp, diagnostics, install=False, source_backend=False):
                     qmp.key("ret")
                     tty.expect(r"Linux version [0-9]")
                     tty.expect(r"Run /init as init process")
-                rebooted = False
                 try:
                     seen_splash = check_guest(tty, qmp, logdir, diagnostics, install, fixture_password, source_backend)
-                except pexpect.EOF:
-                    if not install:
-                        raise
-                    try:
-                        vm.wait(timeout=60)
-                    except subprocess.TimeoutExpired:
-                        raise
-                    if vm.returncode:
-                        raise RuntimeError(f"QEMU install exit {vm.returncode}")
-                    rebooted = True
-                if not rebooted:
-                    check_shutdown(qmp, uart, logdir, serial)
-                    vm.wait(timeout=150)
-                    if vm.returncode:
-                        raise RuntimeError(f"QEMU shutdown exit {vm.returncode}")
+                except pexpect.EOF as error:
+                    if install:
+                        raise RuntimeError("The live guest exited before installation returned control") from error
+                    raise
+                check_shutdown(qmp, uart, logdir, serial)
+                vm.wait(timeout=150)
+                if vm.returncode:
+                    raise RuntimeError(f"QEMU shutdown exit {vm.returncode}")
                 if not (diagnostics or install) and not seen_splash:
                     raise RuntimeError("No boot-time frame matched the custom Plymouth image")
         finally:
@@ -346,18 +341,15 @@ def check_guest(tty, qmp, out, diagnostics, install, fixture_password, source_ba
     if not install:
         welcome = out/"installer-welcome.png"
         if welcome.exists():
-            with Image.open(welcome) as frame: width,height=frame.size
-            qmp.click(width-75,height-50,width,height)
             screenshot("network-online.png")
             guest("iface=$(ip route show default | awk '{print $5; exit}'); sudo nmcli device disconnect \"$iface\"")
             time.sleep(35)
-            qmp.click(width-75,height-50,width,height)
             screenshot("network-offline.png")
             guest("sudo nmcli device connect \"$iface\"; getent ahostsv4 dl.fedoraproject.org")
             time.sleep(32)
-            qmp.click(width-75,height-50,width,height)
+            qmp.key("alt", "right")
             screenshot("localization.png")
-            qmp.click(width-75,height-50,width,height)
+            qmp.key("alt", "right")
             screenshot("account.png")
         qmp.key("meta_l","ret")
         guest("for i in {1..25}; do pgrep -x foot && break; sleep 1; done; pgrep -ax foot")
@@ -373,8 +365,13 @@ def check_guest(tty, qmp, out, diagnostics, install, fixture_password, source_ba
         guest("systemctl is-active sddm NetworkManager; wpctl get-volume @DEFAULT_AUDIO_SINK@; systemctl --user is-active pipewire wireplumber")
     if install:
         if source_backend:
-            guest("sudo modprobe qemu_fw_cfg; for name in target install; do sudo install -m755 /sys/firmware/qemu_fw_cfg/by_name/opt/silen-test/$name/raw /usr/libexec/silen/$name.py || break; done; for name in target.sha256 packages.conf; do sudo install -m644 /sys/firmware/qemu_fw_cfg/by_name/opt/silen-test/$name/raw /usr/share/silen/install/$name || break; done; sudo restorecon -R /usr/libexec/silen /usr/share/silen/install")
-        guest("python3 -I /usr/libexec/silen/target.py")
+            guest("sudo modprobe qemu_fw_cfg; for name in account target install; do sudo install -m755 /sys/firmware/qemu_fw_cfg/by_name/opt/silen-test/$name/raw /usr/libexec/silen/$name.py || break; done; for name in target.sha256 packages.conf; do sudo install -m644 /sys/firmware/qemu_fw_cfg/by_name/opt/silen-test/$name/raw /usr/share/silen/install/$name || break; done; sudo restorecon -R /usr/libexec/silen /usr/share/silen/install")
+            guest("base=/usr/share/silen/install/root; fw=/sys/firmware/qemu_fw_cfg/by_name/opt/silen-test; "
+                  "sudo install -Dm755 \"$fw/silen-boot-sync/raw\" \"$base/usr/libexec/silen/silen-boot-sync\" && "
+                  "sudo install -Dm755 \"$fw/silen-finalize/raw\" \"$base/usr/libexec/silen/silen-finalize\" && "
+                  "sudo install -Dm755 \"$fw/silen-branding/raw\" \"$base/usr/libexec/silen/silen-branding\" && "
+                  "sudo install -Dm644 \"$base/etc/os-release\" \"$base/usr/share/silen/os-release\" && "
+                  "sudo install -Dm644 \"$fw/silen-boot-sync.path/raw\" \"$base/usr/lib/systemd/system/silen-boot-sync.path\"")
         # Invoke the authenticated helper from the guest's serial terminal.
         # A disposable credential is generated in memory and kept out of the transcript.
         request = dict(full="Silen Tester",user="observer",host="observatory",language="en",
@@ -385,7 +382,12 @@ def check_guest(tty, qmp, out, diagnostics, install, fixture_password, source_ba
         tty.sendline("read -rs FIXTURE_PASS")
         tty.sendline(fixture_password)
         tty.expect_exact("SILEN-VM> ")
-        command = "python3 -c " + shlex.quote("import json,sys; d="+repr(request)+"; d['password']=sys.stdin.readline().strip(); print(json.dumps(d))")
+        command = "python3 -c " + shlex.quote(
+            "import json,subprocess,sys; d=" + repr(request) +
+            "; rows=json.loads(subprocess.check_output(['python3', '-I', '/usr/libexec/silen/target.py']))"
+            "; disk,=[r for r in rows if r['serial']==d['serial'] and r['available']]"
+            "; d['disk'],d['diskseq']=disk['name'],disk['diskseq']"
+            "; d['password']=sys.stdin.readline().strip(); print(json.dumps(d))")
         guest("mkfifo -m600 ~/request; printf '%s\\n' '#!/bin/sh' 'pkexec /usr/libexec/silen/install.py < \"$HOME/request\" > \"$HOME/result.log\" 2>&1' 'echo $? > \"$HOME/status\"' > ~/authorize; chmod 700 ~/authorize")
         guest("printf '%s\\n' \"$FIXTURE_PASS\" | "+command+" > ~/request & instantwmctl spawn \"$HOME/authorize\"")
         guest("for i in {1..40}; do instantwmctl -j window list | grep -Ei 'Authenticate|polkit' && break; sleep 1; done; instantwmctl -j window list | grep -Ei 'Authenticate|polkit'")
