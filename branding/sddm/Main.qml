@@ -6,107 +6,160 @@ Rectangle {
     id: root
     width: 1920
     height: 1080
-    color: "#101722"
+    color: "#171717"
+
+    readonly property color foreground: "#efefef"
+    readonly property color muted: "#bababa"
+    readonly property color outline: "#505050"
+    readonly property color focusOutline: "#dedede"
 
     Image {
         anchors.fill: parent
-        source: "/usr/share/plymouth/themes/silen/splash.png"
+        source: config.background
         fillMode: Image.PreserveAspectCrop
+        asynchronous: true
     }
 
     Rectangle {
         anchors.fill: parent
-        color: "#101722"
-        opacity: 0.38
+        color: "#111111"
+        opacity: 0.52
+    }
+
+    component LoginField: TextField {
+        id: field
+        Layout.fillWidth: true
+        implicitHeight: 40
+        leftPadding: 12
+        rightPadding: 12
+        selectByMouse: true
+        font.family: "Noto Sans"
+        font.pixelSize: 14
+        color: root.foreground
+        placeholderTextColor: root.muted
+        selectionColor: "#666666"
+        selectedTextColor: "#ffffff"
+        background: Rectangle {
+            color: "#181818"
+            border.color: field.activeFocus ? root.focusOutline : root.outline
+        }
+    }
+
+    component LoginButton: Button {
+        id: control
+        implicitHeight: 38
+        leftPadding: 12
+        rightPadding: 12
+        font.family: "Noto Sans"
+        font.pixelSize: 13
+        palette.buttonText: root.foreground
+        background: Rectangle {
+            color: control.down ? "#505050" : control.hovered ? "#3d3d3d" : "#303030"
+            border.color: control.activeFocus ? root.focusOutline : root.outline
+        }
     }
 
     Rectangle {
-        width: 430
-        height: 390
         anchors.centerIn: parent
-        radius: 10
-        color: "#192535"
-        border.width: 1
-        border.color: "#3a5266"
+        width: Math.min(408, parent.width - 32)
+        height: form.implicitHeight + 56
+        color: "#232323"
+        border.color: root.outline
 
         ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 30
-            spacing: 14
+            id: form
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 28
+            spacing: 10
 
-            Text {
+            Label {
                 text: "Silen Linux"
-                color: "#e8eef4"
+                color: root.foreground
                 font.family: "Noto Sans"
-                font.pixelSize: 30
+                font.pixelSize: 27
                 font.weight: Font.DemiBold
-                Layout.fillWidth: true
+                Layout.bottomMargin: 12
             }
-            Text {
-                text: "Sign in to continue"
-                color: "#aebdca"
-                font.family: "Noto Sans"
-                font.pixelSize: 15
-                Layout.fillWidth: true
-                Layout.bottomMargin: 8
-            }
-            TextField {
+
+            LoginField {
                 id: userName
-                Layout.fillWidth: true
                 text: userModel.lastUser
                 placeholderText: "Username"
-                selectByMouse: true
-                color: "#e8eef4"
-                placeholderTextColor: "#aebdca"
-                palette.text: "#e8eef4"
-                palette.placeholderText: "#aebdca"
-                palette.base: "#0f1925"
-                palette.highlight: "#6f9fc4"
-                palette.highlightedText: "#ffffff"
-                background: Rectangle {
-                    radius: 4
-                    color: userName.palette.base
-                    border.width: 1
-                    border.color: userName.activeFocus ? "#6f9fc4" : "#3a5266"
-                }
+                Accessible.name: placeholderText
+                onAccepted: password.forceActiveFocus()
             }
-            TextField {
+
+            LoginField {
                 id: password
-                Layout.fillWidth: true
                 placeholderText: "Password"
+                Accessible.name: placeholderText
                 echoMode: TextInput.Password
-                selectByMouse: true
-                color: "#e8eef4"
-                placeholderTextColor: "#aebdca"
-                palette.text: "#e8eef4"
-                palette.placeholderText: "#aebdca"
-                palette.base: "#0f1925"
-                palette.highlight: "#6f9fc4"
-                palette.highlightedText: "#ffffff"
-                background: Rectangle {
-                    radius: 4
-                    color: password.palette.base
-                    border.width: 1
-                    border.color: password.activeFocus ? "#6f9fc4" : "#3a5266"
-                }
                 onAccepted: root.login()
             }
-            Button {
+
+            ComboBox {
+                id: session
                 Layout.fillWidth: true
+                implicitHeight: 38
+                model: sessionModel
+                textRole: "name"
+                currentIndex: sessionModel.lastIndex
+                Accessible.name: "Desktop session"
+                font.family: "Noto Sans"
+                font.pixelSize: 13
+                palette.text: root.foreground
+                palette.buttonText: root.foreground
+                palette.windowText: root.muted
+                palette.base: "#232323"
+                palette.window: "#232323"
+                palette.highlight: "#505050"
+                palette.highlightedText: root.foreground
+                indicator: Text {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "▾"
+                    color: root.muted
+                    font.pixelSize: 14
+                }
+                background: Rectangle {
+                    color: "#232323"
+                    border.color: session.activeFocus ? root.focusOutline : root.outline
+                }
+            }
+
+            LoginButton {
                 text: "Sign in"
-                palette.button: "#31475d"
-                palette.buttonText: "#e8eef4"
-                palette.dark: "#24384a"
-                palette.light: "#4a6680"
+                Layout.fillWidth: true
                 onClicked: root.login()
             }
-            Text {
+
+            Label {
                 id: message
+                visible: text.length > 0
                 Layout.fillWidth: true
-                color: "#ffb4b4"
+                color: root.foreground
                 font.family: "Noto Sans"
                 font.pixelSize: 13
                 wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 8
+                Item { Layout.fillWidth: true }
+                LoginButton {
+                    text: "Restart"
+                    visible: sddm.canReboot
+                    onClicked: sddm.reboot()
+                }
+                LoginButton {
+                    text: "Shut down"
+                    visible: sddm.canPowerOff
+                    onClicked: sddm.powerOff()
+                }
             }
         }
     }
@@ -118,7 +171,7 @@ Rectangle {
             return
         }
         message.text = ""
-        sddm.login(userName.text, password.text, sessionModel.lastIndex)
+        sddm.login(userName.text, password.text, session.currentIndex)
     }
 
     Connections {
@@ -131,6 +184,9 @@ Rectangle {
     }
 
     Component.onCompleted: {
-        password.forceActiveFocus()
+        if (userName.text.length === 0)
+            userName.forceActiveFocus()
+        else
+            password.forceActiveFocus()
     }
 }

@@ -45,7 +45,7 @@ the top bar, and each window can belong to one or more tags.
 
 | Action | Shortcut |
 | --- | --- |
-| Open the application launcher | `Super+D` |
+| Open Nocturne Launcher | `Super+Space` or `Super+D` |
 | Open a terminal | `Super+Return` |
 | Open the file manager | `Super+E` |
 | Open Firefox | `Super+B` |

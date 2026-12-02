@@ -5,6 +5,9 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 /usr/libexec/silen/silen-branding
 
+exec 9>/run/silen-boot-sync.lock
+flock 9
+
 esp=/boot/efi
 [[ -d /sys/firmware/efi ]] || exit 0
 esp_source=$(findmnt -rn -o SOURCE --mountpoint "$esp") || exit 0
@@ -30,42 +33,98 @@ for file in grub.cfg grubx64.efi shimx64.efi mmx64.efi; do
     fi
 done
 
-# Firmware registration is requested only during installation.
-[[ ${1:-} == --register ]] || exit 0
-loader='\EFI\silen\shimx64.efi'
-efi_path="/FILE(${loader^^})"
-efi_partition="HD($part_number,GPT,${part_uuid^^},"
+# Keep shim's fallback registration branded too. Shim owns this CSV and
+# can restore its Fedora label during an update, so the path unit watches it.
+csv="$fedora/BOOTX64.CSV"
+if [[ -f $csv ]]; then
+    temporary=$(mktemp "$fedora/.csv.XXXXXXXX")
+    trap 'unlink "$temporary"' EXIT
+    iconv -f UTF-16LE -t UTF-8 "$csv" |
+        sed -E 's/(shimx64\.efi,)Fedora( Linux)?,/\1Silen Linux,/I' |
+        iconv -f UTF-8 -t UTF-16LE > "$temporary"
+    if cmp -s "$temporary" "$csv"; then
+        unlink "$temporary"
+    else
+        mv -fT -- "$temporary" "$csv"
+    fi
+    trap - EXIT
+fi
 
-find_entry() {
-    local line path
-    while IFS= read -r line; do
-        [[ $line =~ ^Boot([[:xdigit:]]{4})\*[[:space:]] ]] || continue
-        path=${line#*$'\t'}
-        path=${path^^}
-        if [[ $path == "$efi_partition"*"$efi_path"* ]]; then
-            printf '%s\n' "${BASH_REMATCH[1]^^}"
-            return 0
-        fi
-    done <<< "$1"
-    return 1
+loader='\EFI\fedora\shimx64.efi'
+efi_partition="HD($part_number,GPT,${part_uuid^^},"
+# Match the exact GPT partition and shim path, including a full hardware
+# device path when present. A label alone is never evidence of ownership.
+our_entry() {
+    local line=$1 label path
+    [[ $line =~ ^Boot([[:xdigit:]]{4})(\*?)[[:blank:]]+ ]] || return 1
+    entry_id=${BASH_REMATCH[1]^^}
+    entry_active=${BASH_REMATCH[2]}
+    [[ $line == *$'\t'* ]] || return 1
+    label=${line%%$'\t'*}
+    label=${label:${#BASH_REMATCH[0]}}
+    label=${label#"${label%%[![:blank:]]*}"}
+    path=${line#*$'\t'}
+    path=${path^^}
+    local shim_path='\\EFI\\(FEDORA|SILEN)\\SHIMX64\.EFI'
+    [[ /$path =~ /HD\([0-9]+,GPT,[^,]+,[^,]+,[^,]+\)/(FILE\($shim_path\)|$shim_path)([[:space:]]|$) ]] || return 1
+    [[ ${BASH_REMATCH[0]} == "/$efi_partition"* ]] || return 1
+    case $label in
+        "Silen Linux"|Fedora|"Fedora Linux"|anaconda|Anaconda) ;;
+        *) return 1 ;;
+    esac
+    [[ $label == "Silen Linux" && $entry_active == '*' ]] || return 2
 }
 
 register_entry() {
-    local entries entry order
+    local entries line entry_id entry_active chosen='' entry order next new_order=''
+    local -a owned=() ordered=()
     entries=$(efibootmgr -v) || return 1
-    if ! entry=$(find_entry "$entries"); then
-        efibootmgr -C -d "/dev/$disk_name" -p "$part_number" \
-            -L "Silen Linux" -l "$loader" >/dev/null || return 1
-        entries=$(efibootmgr -v) || return 1
-        entry=$(find_entry "$entries") || return 1
-    fi
     order=$(sed -n 's/^BootOrder:[[:space:]]*//p' <<< "$entries")
     order=${order^^}
+    next=$(sed -n 's/^BootNext:[[:space:]]*//p' <<< "$entries")
+    next=${next^^}
     [[ -z $order || $order =~ ^[[:xdigit:]]{4}(,[[:xdigit:]]{4})*$ ]] || return 1
-    [[ ,$order, == *",$entry,"* ]] && return 0
-    efibootmgr -o "${order:+$order,}$entry" >/dev/null
+    [[ -z $next || $next =~ ^[[:xdigit:]]{4}$ ]] || return 1
+    while IFS= read -r line; do
+        if our_entry "$line"; then
+            [[ -n $chosen ]] || chosen=$entry_id
+            owned+=("$entry_id")
+        elif [[ $? == 2 ]]; then
+            owned+=("$entry_id")
+        fi
+    done <<< "$entries"
+    if [[ -z $chosen ]]; then
+        efibootmgr -C -d "/dev/$disk_name" -p "$part_number" \
+            -L "Silen Linux" -l "$loader" >/dev/null || return 1
+        while IFS= read -r line; do
+            if our_entry "$line"; then chosen=$entry_id; break; fi
+        done < <(efibootmgr -v)
+        [[ -n $chosen ]] || return 1
+    fi
+
+    local inserted=false
+    IFS=, read -ra ordered <<< "$order"
+    for entry in "${ordered[@]}"; do
+        if [[ $entry == "$chosen" || " ${owned[*]} " == *" $entry "* ]]; then
+            "$inserted" && continue
+            entry=$chosen
+            inserted=true
+        fi
+        new_order+=${new_order:+,}$entry
+    done
+    "$inserted" || new_order+=${new_order:+,}$chosen
+    if [[ $order != "$new_order" ]]; then
+        efibootmgr -o "$new_order" >/dev/null || return 1
+    fi
+    if [[ -n $next && $next != "$chosen" && " ${owned[*]} " == *" $next "* ]]; then
+        efibootmgr -n "$chosen" >/dev/null || return 1
+    fi
+    for entry in "${owned[@]}"; do
+        [[ $entry == "$chosen" ]] || efibootmgr -b "$entry" -B >/dev/null || return 1
+    done
 }
 
 if ! register_entry; then
-    echo 'silen-boot-sync: Could not register Silen Linux. Select the installation drive in the firmware boot menu.' >&2
+    echo 'silen-boot-sync: Could not synchronize the Silen Linux firmware entry; will retry on boot.' >&2
+    [[ ${1:-} == --register ]] || exit 1
 fi

@@ -12,7 +12,7 @@ chown root:root /etc/locale.conf
 chmod 0644 /etc/locale.conf
 if command -v restorecon >/dev/null; then restorecon -F /etc/locale.conf; fi
 ln -sfn /usr/libexec/silen/silen-branding /etc/kernel/install.d/19-silen-branding.install
-ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+ln -sfnT ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 install -d -m0755 /etc/systemd/system/multi-user.target.wants
 for unit in silen-boot-sync.service silen-boot-sync.path; do
     ln -sfn "/usr/lib/systemd/system/$unit" "/etc/systemd/system/multi-user.target.wants/$unit"

@@ -34,7 +34,7 @@ FIELDS = ("user", "host", "full", "serial", "disk", "diskseq", "password",
           "lang", "layout", "zone")
 LANGUAGE_LOCALES = {"en": "en_US.UTF-8", "de": "de_DE.UTF-8",
                     "fr": "fr_FR.UTF-8"}
-LOCAL_PACKAGES = ("instantwm", "instantmenu", "instantcli",
+LOCAL_PACKAGES = ("instantwm", "instantmenu", "instantcli", "nocturne-launcher",
                   "silen-symbols-fonts")
 ANACONDA_LOGS = ("anaconda.log", "storage.log", "packaging.log",
                  "program.log", "dnf.log", "yum.log")
@@ -357,6 +357,10 @@ systemctl set-default graphical.target
 plymouth-set-default-theme silen
 dracut --regenerate-all --force
 /usr/libexec/silen/silen-finalize
+# Copying the defaults directory also copies its /usr/share SELinux label
+# onto the target root. Restore the root label without traversing mounts.
+restorecon -F /
+matchpathcon -V /
 restorecon -RF /home/{d['user']} /etc /usr/share/silen /usr/libexec/silen /usr/lib/systemd/system
 test -s /boot/efi/EFI/fedora/grubx64.efi
 test -s /boot/efi/EFI/fedora/shimx64.efi

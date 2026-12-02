@@ -23,3 +23,17 @@ build_rpm "$spec"
 tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -C .. -czf "$sources/installer.tar.gz" installer
 install -m644 ../branding/plymouth/installer-pic.png "$sources/installer-pic.png"
 build_rpm ../packages/silen-installer.spec
+
+# Fetch the Cargo.lock-pinned crates before rpmbuild so RPM and SRPM builds
+# both work offline. The project-local cache never uses the user's Cargo setup.
+nocturne="$PWD/../desktop/nocturne-launcher"
+stage=$(mktemp -d "$PWD/cache/nocturne-source.XXXXXXXX")
+trap 'find "$stage" -depth -delete' EXIT
+install -d "$stage/nocturne-launcher/.cargo"
+cp -R "$nocturne"/{Cargo.toml,Cargo.lock,LICENSE,README.md,src} "$stage/nocturne-launcher/"
+cd "$stage/nocturne-launcher"
+CARGO_HOME="$sources/../nocturne-cargo" cargo vendor --locked vendor > .cargo/config.toml
+cd - >/dev/null
+tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+    -C "$stage" -czf "$sources/nocturne-launcher.tar.gz" nocturne-launcher
+build_rpm ../packages/nocturne-launcher.spec

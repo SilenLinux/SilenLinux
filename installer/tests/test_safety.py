@@ -130,6 +130,7 @@ class Safety(unittest.TestCase):
             self.assertTrue(handler.scripts[2].script.startswith("set -eu\n"))
             self.assertTrue(handler.scripts[2].script.rstrip().endswith("touch /var/lib/silen-install-verified"))
             self.assertIn("sudo -l -U observer", handler.scripts[2].script)
+            self.assertIn("restorecon -F /\nmatchpathcon -V /", handler.scripts[2].script)
             self.assertIn("user_ok && root_locked", handler.scripts[3].script)
             self.assertTrue(handler.scripts[3].script.rstrip().endswith(f"touch {work}/verified"))
 

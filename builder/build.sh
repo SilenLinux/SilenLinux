@@ -51,6 +51,7 @@ cp -R "$project"/{branding,system,desktop,live} "$work/inputs/"
 rpmspec -q --qf '/desktop-rpms/%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm\n' \
     "$project/packages/instantos.spec" > "$work/local-rpms.txt"
 rpmspec -q --qf '/desktop-rpms/%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm\n' "$project/packages/silen-installer.spec" >> "$work/local-rpms.txt"
+rpmspec -q --qf '/desktop-rpms/%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm\n' "$project/packages/nocturne-launcher.spec" >> "$work/local-rpms.txt"
 inputs=(--ro-bind "$work/inputs" /src
     --ro-bind "$builder/cache/fedora45" /fedora
     --ro-bind "$builder/cache/rpmbuild/RPMS/x86_64" /desktop-rpms)

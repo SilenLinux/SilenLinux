@@ -17,7 +17,7 @@ install)
         --setopt=logdir=/run/compose-logs --setopt=transaction_history_dir=/run/compose-history \
         --setopt=install_weak_deps=False --setopt=localpkg_gpgcheck=True \
         install "${fedora[@]}"
-    # Only the three locally built packages use digest-only RPM verification.
+    # Only the locally built packages use digest-only RPM verification.
     mapfile -t local_rpms < /work/local-rpms.txt
     rpm --root "$root" --define '_pkgverify_level digest' -Uvh "${local_rpms[@]}"
     cp -R /src/system/config/. "$root/"

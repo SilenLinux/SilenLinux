@@ -10,6 +10,7 @@ PathChanged=/boot/efi/EFI/fedora/grub.cfg
 PathChanged=/boot/efi/EFI/fedora/grubx64.efi
 PathChanged=/boot/efi/EFI/fedora/shimx64.efi
 PathChanged=/boot/efi/EFI/fedora/mmx64.efi
+PathChanged=/boot/efi/EFI/fedora/BOOTX64.CSV
 
 [Install]
 WantedBy=multi-user.target

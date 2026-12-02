@@ -1,14 +1,17 @@
 #!/usr/bin/python3
 """Boot the actual ISO in OVMF, drive the desktop, and retain evidence."""
 import argparse
+import fcntl
 import json
 import os
 import select
+import signal
 import secrets
 import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -114,11 +117,11 @@ def run(iso, logdir, tmp, diagnostics, install=False, source_backend=False):
                "-report_system_area", "plain", "-extract", "/LiveOS/rootfs.erofs", rootfs])
         check(["fsck.erofs", "--extract", "-p", rootfs])
         rootfs.unlink()
-    firmware = tmp / "vars.fd"
+    firmware = logdir / "ovmf-vars.fd"
     shutil.copyfile(OVMF / "OVMF_VARS.fd", firmware)
     accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
     args = ["qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", "host" if accel == "kvm" else "max",
-            "-m", "6144", "-smp", "3", "-boot", "order=d", "-no-reboot",
+            "-m", "4096", "-smp", "2", "-boot", "order=d", "-no-reboot",
             "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF}/OVMF_CODE.fd",
             "-drive", f"if=pflash,format=raw,file={firmware}",
             "-drive", f"media=cdrom,format=raw,readonly=on,file={iso}",
@@ -175,10 +178,14 @@ def run(iso, logdir, tmp, diagnostics, install=False, source_backend=False):
                     with connect(tmp / "qmp", vm) as sock:
                         sock.settimeout(2)
                         Monitor(sock).shot(logdir / "failure.png")
-                except (OSError, ValueError):
+                except (OSError, RuntimeError, ValueError):
                     pass
                 vm.terminate()
-                vm.wait(timeout=15)
+                try:
+                    vm.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    vm.kill()
+                    vm.wait(timeout=10)
 
     if install:
         check_installed(args, iso, logdir, tmp, fixture_password)
@@ -206,21 +213,51 @@ def check_installed(live_args, iso, out, tmp, password):
                 tty.expect(r"[$]\s")
                 tty.sendline("stty -echo; unset PROMPT_COMMAND; PS1='DISK> '")
                 tty.expect_exact("DISK> ")
+                tty.sendline("")
+                tty.expect_exact("DISK> ")
+
                 def verify(command):
                     tty.sendline(command+" && echo DISK_CHECK_PASSED")
-                    tty.expect_exact("DISK_CHECK_PASSED")
                     tty.expect_exact("DISK> ")
+                    if "DISK_CHECK_PASSED" not in tty.before:
+                        raise AssertionError(f"Installed check failed: {command}\n{tty.before}")
                 verify("test -d /sys/firmware/efi && systemctl is-active sddm NetworkManager && ! getent passwd silen && ! command -v silen-installer")
                 verify("test -f /var/lib/silen-install-verified && ! pgrep -x instantwm && ! grep -q rd.live.image /proc/cmdline")
                 verify("grep -q '^ID=silen$' /etc/os-release && grep -q '^ID_LIKE=fedora$' /etc/os-release && grep -q '^ID=silen$' /usr/lib/os-release && ! grep -q 'Fedora' /etc/os-release /usr/lib/os-release")
-                verify("grep -q 'Silen Linux' /etc/issue /etc/issue.net && test -s /boot/efi/EFI/silen/shimx64.efi && test -s /boot/efi/EFI/silen/grubx64.efi")
-                verify("test -L /etc/resolv.conf && grep -q 'FallbackDNS=1.1.1.1' /etc/systemd/resolved.conf.d/90-silen-fallback-dns.conf && systemctl is-enabled silen-boot-sync.service")
-                verify("grep -q '^LANG=en_US.UTF-8$' /etc/locale.conf && grep -q '^LANGUAGE=en$' /etc/locale.conf && test \"$(stat -c '%a %U:%G' /etc/locale.conf)\" = '644 root:root'")
-                time.sleep(2)
-                tty.sendline("sudo -S chvt 2")
-                tty.expect("password")
+                verify("matchpathcon -V /")
+                verify("systemctl is-active systemd-resolved && systemctl is-enabled silen-boot-sync.service"
+                       " && test -s /etc/resolv.conf && test -s /run/systemd/resolve/resolv.conf"
+                       " && nmcli -g IP4.ADDRESS,IP4.GATEWAY,IP4.DNS device show"
+                       " && ip route show default && resolvectl status && getent ahostsv4 fedoraproject.org"
+                       " && curl --fail --silent --show-error --location --max-time 60 -o /dev/null https://fedoraproject.org/")
+                verify("test \"$(getenforce)\" = Enforcing && rpm -q nocturne-launcher")
+                tty.sendline("sudo -S -v")
+                tty.expect_exact("[sudo] password for observer: ")
+                time.sleep(0.2)
                 tty.sendline(password)
                 tty.expect_exact("DISK> ")
+                verify("grep -q 'Silen Linux' /etc/issue /etc/issue.net && sudo -n test -s /boot/efi/EFI/silen/shimx64.efi && sudo -n test -s /boot/efi/EFI/silen/grubx64.efi")
+                verify("esp_uuid=$(lsblk -no PARTUUID /dev/vda1)"
+                       " && sudo -n efibootmgr -v | grep -E '^Boot[[:xdigit:]]{4}\\* +Silen Linux[[:space:]]+'"
+                       " | grep -Fi \"HD(1,GPT,$esp_uuid,\" | grep -Fi '\\EFI\\fedora\\shimx64.efi'")
+                verify("sudo -n efibootmgr -c -d /dev/vda -p 2 -L Fedora -l '\\EFI\\fedora\\shimx64.efi'"
+                       " && before=$(sudo -n efibootmgr | grep '^BootOrder:')"
+                       " && sudo -n efibootmgr -C -d /dev/vda -p 1 -L Fedora -l '\\EFI\\fedora\\shimx64.efi'"
+                       " && sudo -n systemctl start silen-boot-sync.service"
+                       " && sudo -n systemctl start silen-boot-sync.service"
+                       " && entries=$(sudo -n efibootmgr -v) && printf '%s\\n' \"$entries\""
+                       " && test \"$(grep '^BootOrder:' <<< \"$entries\")\" = \"$before\""
+                       " && grep -E '^Boot[[:xdigit:]]{4}\\* +Fedora[[:space:]]+HD\\(2,GPT,' <<< \"$entries\""
+                       " && ! grep -E '^Boot[[:xdigit:]]{4}\\* +(Fedora|anaconda)[[:space:]]+HD\\(1,GPT,' <<< \"$entries\""
+                       " && test \"$(grep -cE '^Boot[[:xdigit:]]{4}\\* +Silen Linux[[:space:]]+HD\\(1,GPT,' <<< \"$entries\")\" = 1")
+                verify("csv=/boot/efi/EFI/fedora/BOOTX64.CSV"
+                       " && sudo -n install -m 0644 /usr/lib/efi/shim/*/EFI/fedora/BOOTX64.CSV \"$csv\""
+                       " && for i in {1..15}; do sudo -n iconv -f UTF-16LE -t UTF-8 \"$csv\" | grep -Fq ',Silen Linux,' && break; sleep 1; done"
+                       " && sudo -n iconv -f UTF-16LE -t UTF-8 \"$csv\" | grep -F ',Silen Linux,'")
+
+                verify("grep -q '^LANG=en_US.UTF-8$' /etc/locale.conf && grep -q '^LANGUAGE=en$' /etc/locale.conf && test \"$(stat -c '%a %U:%G' /etc/locale.conf)\" = '644 root:root'")
+                time.sleep(2)
+                verify("sudo -n chvt 2")
                 time.sleep(3)
                 monitor.shot(out/"installed-sddm.png")
                 with Image.open(out/"installed-sddm.png").convert("L") as screen:
@@ -228,35 +265,40 @@ def check_installed(live_args, iso, out, tmp, password):
                         raise RuntimeError("Installed SDDM framebuffer is black")
                 with Image.open(out/"installed-sddm.png") as screen:
                     width, height = screen.size
-                def click_password():
-                    monitor.click(width * 0.60, height * 0.605, width, height)
-                def type_password():
-                    for key in password: monitor.key(key)
-                    monitor.key("ret")
-                def login_started():
-                    tty.sendline("for i in {1..45}; do pgrep -x instantwm >/dev/null && break; sleep 1; done; pgrep -x instantwm >/dev/null && echo LOGIN_OK || echo LOGIN_FAIL")
-                    tty.expect_exact("DISK> ")
-                    return "LOGIN_OK" in tty.before
-                click_password()
-                type_password()
-                if not login_started():
-                    click_password()
-                    monitor.key("ctrl", "a")
-                    type_password()
-                    if not login_started():
-                        raise RuntimeError("Installed SDDM login failed")
+                monitor.click(width // 2, height // 2 - 62, width, height)
+                monitor.key("ctrl", "a")
+                for key in "observer":
+                    monitor.key(key)
+                monitor.key("tab")
+                for key in password:
+                    monitor.key(key)
+                monitor.key("ret")
+                verify("for i in {1..45}; do pgrep -x instantwm >/dev/null && break; sleep 1; done; pgrep -x instantwm")
                 verify("for i in {1..90}; do instantwmctl status && break; sleep 1; done; instantwmctl status")
                 verify("export WAYLAND_DISPLAY=$(systemctl --user show-environment | sed -n 's/^WAYLAND_DISPLAY=//p'); test -S \"$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY\" && wpctl status && fastfetch && dnf5 repo list --enabled")
+                monitor.key("meta_l", "spc")
+                verify("for i in {1..12}; do pgrep -u \"$USER\" -f '(^|/)nocturne-launcher$' && break; sleep 1; done;"
+                       " pgrep -u \"$USER\" -f '(^|/)nocturne-launcher$'")
+                verify("instantwmctl -j window list | python3 -c 'import json,sys; windows=json.load(sys.stdin); "
+                       "assert any(w[\"title\"] == \"nocturne launcher\" and w[\"protocol\"] == \"wayland\" for w in windows)'")
+                for key in ("t", "h", "u", "n", "a", "r"):
+                    monitor.key(key)
+                time.sleep(2)
+                monitor.key("ret")
+                verify("for i in {1..15}; do pgrep -u \"$USER\" -x thunar && break; sleep 1; done;"
+                       " pgrep -u \"$USER\" -x thunar")
                 monitor.shot(out/"installed-desktop.png")
-                tty.sendline("sudo -S systemctl --no-block poweroff")
-                tty.expect("password")
-                tty.sendline(password)
+                tty.sendline("sudo -n systemctl --no-block poweroff")
                 check_shutdown(monitor,uart,out,serial,"installed-shutdown.json")
                 if vm.wait(timeout=120): raise RuntimeError("Installed guest shutdown failed")
         finally:
             if vm.poll() is None:
                 vm.terminate()
-                vm.wait(timeout=15)
+                try:
+                    vm.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    vm.kill()
+                    vm.wait(timeout=10)
 
 
 def check_guest(tty, qmp, out, diagnostics, install, fixture_password, source_backend):
@@ -354,7 +396,7 @@ def check_guest(tty, qmp, out, diagnostics, install, fixture_password, source_ba
         qmp.key("meta_l","ret")
         guest("for i in {1..25}; do pgrep -x foot && break; sleep 1; done; pgrep -ax foot")
         qmp.key("meta_l","d")
-        guest("for i in {1..20}; do pgrep -x instantmenu && break; sleep 1; done; pgrep -ax instantmenu")
+        guest("for i in {1..20}; do pgrep -f '(^|/)nocturne-launcher$' && break; sleep 1; done; pgrep -af '(^|/)nocturne-launcher$'")
         screenshot("launcher.png")
         for key in "firefox": qmp.key(key)
         qmp.key("ret")
@@ -401,6 +443,30 @@ def check_guest(tty, qmp, out, diagnostics, install, fixture_password, source_ba
     return seen_splash
 
 
+def handle_termination(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+def memory_scope():
+    group = Path("/proc/self/cgroup").read_text().split("0::", 1)[1].strip()
+    path = Path("/sys/fs/cgroup") / group.lstrip("/")
+    limit = path / "memory.max"
+    if not limit.is_file() or limit.read_text().strip() != str(7 * 1024**3):
+        raise SystemExit("Run under systemd-run --user --scope -p MemoryMax=7G -p MemorySwapMax=0")
+    if (path / "memory.swap.max").read_text().strip() != "0":
+        raise SystemExit("Set MemorySwapMax=0 on the VM scope")
+    return path
+
+
+def record_memory(scope, evidence, stopped):
+    with (evidence / "memory.log").open("w", buffering=1) as log:
+        while not stopped.is_set():
+            print(time.strftime("%FT%T%z"), "bytes current",
+                  (scope / "memory.current").read_text().strip(), "bytes peak",
+                  (scope / "memory.peak").read_text().strip(), file=log)
+            stopped.wait(5)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("iso", type=Path)
@@ -411,10 +477,27 @@ if __name__ == "__main__":
     iso = args.iso.resolve(strict=True)
     if not iso.is_file() or iso.suffix != ".iso":
         parser.error("expected a regular ISO file")
+    signal.signal(signal.SIGTERM, handle_termination)
+    scope = memory_scope()
     output = ROOT / "builder/output"
-    evidence = Path(tempfile.mkdtemp(prefix="uefi-", dir=output))
-    with tempfile.TemporaryDirectory(prefix="silen-qemu-") as private:
-        run(iso, evidence, Path(private), args.diagnostics, args.install, args.test_backend_source)
+    with (output / ".uefi.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for comm in Path("/proc").glob("[0-9]*/comm"):
+            try:
+                if comm.read_text().startswith("qemu-system-"):
+                    raise SystemExit("A QEMU VM is already running")
+            except (FileNotFoundError, PermissionError, ProcessLookupError):
+                continue
+        evidence = Path(tempfile.mkdtemp(prefix="uefi-", dir=output))
+        stopped = threading.Event()
+        sampler = threading.Thread(target=record_memory, args=(scope, evidence, stopped))
+        sampler.start()
+        try:
+            with tempfile.TemporaryDirectory(prefix="silen-qemu-") as private:
+                run(iso, evidence, Path(private), args.diagnostics, args.install, args.test_backend_source)
+        finally:
+            stopped.set()
+            sampler.join()
     checks = "Serial boot diagnostics" if args.diagnostics else "Desktop checks"
     (evidence / "result.txt").write_text(f"{checks} completed. Guest powered off and QEMU exited 0.\n")
     print("Guest powered off cleanly.", flush=True)
