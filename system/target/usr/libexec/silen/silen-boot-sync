@@ -36,7 +36,8 @@ done
 # Keep shim's fallback registration branded too. Shim owns this CSV and
 # can restore its Fedora label during an update, so the path unit watches it.
 csv="$fedora/BOOTX64.CSV"
-if [[ -f $csv ]]; then
+if [[ -f $csv ]] && iconv -f UTF-16LE -t UTF-8 "$csv" |
+        grep -Ei 'shimx64\.efi,Fedora( Linux)?,' >/dev/null; then
     temporary=$(mktemp "$fedora/.csv.XXXXXXXX")
     trap 'unlink "$temporary"' EXIT
     iconv -f UTF-16LE -t UTF-8 "$csv" |
