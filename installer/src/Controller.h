@@ -5,8 +5,10 @@
 #include <QProcess>
 #include <QString>
 #include <QVariantList>
+#include <QVariantMap>
 
 class QNetworkReply;
+class QTimer;
 
 class Controller final : public QObject {
   Q_OBJECT
@@ -15,8 +17,12 @@ class Controller final : public QObject {
   Q_PROPERTY(int connectivityState READ connectivityState NOTIFY connectivityChanged)
   Q_PROPERTY(QString connectivityMessage READ connectivityMessage NOTIFY connectivityChanged)
   Q_PROPERTY(QString connectivityDetail READ connectivityDetail NOTIFY connectivityChanged)
-  Q_PROPERTY(bool validationGuest READ validationGuest CONSTANT)
   Q_PROPERTY(QStringList zones READ zones CONSTANT)
+  Q_PROPERTY(QVariantList timeZones READ timeZones CONSTANT)
+  Q_PROPERTY(QVariantList languages READ languages CONSTANT)
+  Q_PROPERTY(QString progressStage READ progressStage NOTIFY progressChanged)
+  Q_PROPERTY(int progressPercent READ progressPercent NOTIFY progressChanged)
+  Q_PROPERTY(QString progressDetail READ progressDetail NOTIFY progressChanged)
   Q_PROPERTY(QVariantList disks READ disks NOTIFY disksChanged)
 public:
   enum class ConnectivityState {
@@ -33,8 +39,12 @@ public:
   int connectivityState() const { return static_cast<int>(state); }
   QString connectivityMessage() const;
   QString connectivityDetail() const { return detail; }
-  bool validationGuest() const;
   QStringList zones() const;
+  QVariantList timeZones() const;
+  QVariantList languages() const;
+  QString progressStage() const { return stage; }
+  int progressPercent() const { return percent; }
+  QString progressDetail() const { return progressInfo; }
   QVariantList disks() const { return devices; }
   Q_INVOKABLE void refresh();
   Q_INVOKABLE void scan();
@@ -43,16 +53,36 @@ public:
   Q_INVOKABLE QString accountError(QString full, QString user, QString host,
                                    QString pass, QString confirm) const;
   Q_INVOKABLE void install(QVariantMap settings);
+  Q_INVOKABLE bool reboot();
+#ifdef SILEN_UI_TESTS
+  void setDisksForTest(const QVariantList &list) {
+    devices = list;
+    emit disksChanged();
+  }
+  void setOnlineForTest(bool value) {
+    testOnlineOverride = true;
+    state = value ? ConnectivityState::Online : ConnectivityState::NoNetwork;
+    pending = false;
+    emit connectivityChanged();
+  }
+  void setInterceptInstallForTest(bool value) { interceptInstall = value; }
+#endif
 signals:
   void connectivityChanged();
   void disksChanged();
   void message(QString line);
   void completed(bool success);
+  void installRequested(QVariantMap request);
+  void progressChanged();
 
 private:
   void finish(ConnectivityState next, const QString &reason = {});
   void checkRepository();
   void checkInternet(const QString &repositoryError);
+  void reportInstall(bool success);
+  void stopBackend();
+  void consumeBackendOutput();
+  void handleBackendLine(const QByteArray &line);
   static bool hasLocalLink();
   static bool isRepomd(const QByteArray &data);
   static QString replyError(const QNetworkReply *reply, int status,
@@ -60,9 +90,20 @@ private:
 
   ConnectivityState state = ConnectivityState::NoNetwork;
   bool pending = false;
+  bool installReported = false;
   QString detail;
+  QString stage = QStringLiteral("Waiting for authorization");
+  QString progressInfo;
+  int percent = 0;
+  QByteArray backendBuffer;
   QNetworkAccessManager network;
   QPointer<QNetworkReply> activeReply;
   QVariantList devices;
   QProcess backend, discovery;
+  QTimer *authorizationTimer = nullptr;
+  QTimer *progressTimer = nullptr;
+#ifdef SILEN_UI_TESTS
+  bool interceptInstall = false;
+  bool testOnlineOverride = false;
+#endif
 };

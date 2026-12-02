@@ -28,6 +28,8 @@ install)
     install -Dm644 /src/branding/fastfetch.txt "$root/usr/share/silen/fastfetch.txt"
     install -d "$root/usr/share/plymouth/themes/silen"
     install -m644 /src/branding/plymouth/* "$root/usr/share/plymouth/themes/silen/"
+    install -d "$root/usr/share/sddm/themes/silen"
+    cp -a /src/branding/sddm/. "$root/usr/share/sddm/themes/silen/"
     # Build the persistent defaults from explicitly selected source files.
     target="$root/usr/share/silen/install"
     defaults="$target/root"
@@ -36,11 +38,25 @@ install)
     for pkg in "${local_rpms[@]}"; do
         [[ ${pkg##*/} != silen-installer-* ]] && cp "$pkg" "$target/rpms/"
     done
-    for path in etc/skel etc/sddm.conf.d etc/xdg/xdg-desktop-portal etc/plymouth/plymouthd.conf usr/bin/silen-instantwm usr/share/wayland-sessions/silen-instantwm.desktop usr/share/silen/fastfetch.txt usr/share/plymouth/themes/silen; do
+    for path in etc/skel etc/sddm.conf.d etc/xdg/xdg-desktop-portal etc/plymouth/plymouthd.conf usr/bin/silen-instantwm usr/share/wayland-sessions/silen-instantwm.desktop usr/share/silen/fastfetch.txt usr/share/plymouth/themes/silen usr/share/sddm/themes/silen; do
         (cd "$root" && cp -a --parents "$path" "$defaults/")
     done
-    sed 's/^NAME=.*/NAME="Silen Linux"/;s/^ID=.*/ID=silen/;s/^PRETTY_NAME=.*/PRETTY_NAME="Silen Linux 1.0 (First Light)"/' "$root/usr/lib/os-release" > "$defaults/etc/os-release"
-    echo ID_LIKE=fedora >> "$defaults/etc/os-release"
+    if [[ -d /src/system/target ]]; then cp -a /src/system/target/. "$defaults/"; fi
+    version_id=$(sed -n 's/^VERSION_ID=//p' "$root/usr/lib/os-release" | head -n1)
+    support_end=$(sed -n 's/^SUPPORT_END=//p' "$root/usr/lib/os-release" | head -n1)
+    {
+        printf 'NAME="Silen Linux"\n'
+        printf 'VERSION="1.0 (First Light)"\n'
+        printf 'ID=silen\n'
+        printf 'ID_LIKE=fedora\n'
+        printf 'VERSION_ID=%s\n' "${version_id:-45}"
+        printf 'PRETTY_NAME="Silen Linux 1.0 (First Light)"\n'
+        printf 'ANSI_COLOR="0;38;2;60;110;180"\n'
+        printf 'DEFAULT_HOSTNAME=silen\n'
+        printf 'LOGO=silen\n'
+        if [[ -n $support_end ]]; then printf 'SUPPORT_END=%s\n' "$support_end"; fi
+    } > "$defaults/etc/os-release"
+    install -Dm644 "$defaults/etc/os-release" "$defaults/usr/lib/os-release"
     install -Dm644 /src/system/config/etc/motd "$defaults/etc/motd"
     cp -R --no-preserve=ownership /src/live/config/. "$root/"
     sed -i '/^exec_once = /s/]$/, "silen-installer"]/' "$root/etc/skel/.config/instantwm/config.toml"

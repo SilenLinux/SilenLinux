@@ -1,0 +1,13 @@
+[Unit]
+Description=Silen Linux EFI boot entry synchronization
+After=local-fs.target
+Before=display-manager.service
+ConditionPathExists=/sys/firmware/efi
+ConditionPathIsMountPoint=/boot/efi
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/silen/silen-boot-sync
+
+[Install]
+WantedBy=multi-user.target

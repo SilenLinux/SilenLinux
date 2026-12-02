@@ -1,0 +1,71 @@
+#!/bin/bash
+set -Eeuo pipefail
+export LC_ALL=C.UTF-8
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+if [[ -s /etc/os-release && ! /etc/os-release -ef /usr/lib/os-release ]]; then
+    cmp -s /etc/os-release /usr/lib/os-release || cp -f /etc/os-release /usr/lib/os-release
+fi
+[[ -d /sys/firmware/efi ]] || exit 0
+command -v efibootmgr >/dev/null || exit 0
+[[ $(findmnt -n -o TARGET --target /boot/efi 2>/dev/null || true) == /boot/efi ]] || exit 0
+esp_source=$(findmnt -n -o SOURCE --target /boot/efi 2>/dev/null || true)
+[[ -n "$esp_source" && -b "$esp_source" ]] || exit 0
+disk_name=$(lsblk -no PKNAME "$esp_source" | head -n1)
+part_number=$(lsblk -no PARTN "$esp_source" | head -n1)
+part_uuid=$(lsblk -no PARTUUID "$esp_source" 2>/dev/null | head -n1 | tr -d ' ' | tr '[:lower:]' '[:upper:]')
+[[ -n "$disk_name" && -n "$part_number" ]] || exit 0
+esp=/boot/efi
+if [[ -d "$esp/EFI/fedora" ]]; then
+    install -d -m0755 "$esp/EFI/silen"
+    cp -an "$esp/EFI/fedora/." "$esp/EFI/silen/"
+fi
+[[ -s "$esp/EFI/silen/shimx64.efi" ]] || exit 0
+loader='\EFI\silen\shimx64.efi'
+efibootmgr >/dev/null 2>&1 || exit 0
+is_current_silen() {
+    [[ $1 == *"$loader"* ]] || return 1
+    [[ -n $part_uuid ]] || return 1
+    [[ ${1^^} == *"GPT,$part_uuid,"* ]]
+}
+silen_entries=()
+while IFS= read -r line; do
+    [[ $line =~ ^Boot([0-9A-Fa-f]{4}) ]] || continue
+    if is_current_silen "$line"; then
+        silen_entries+=("${BASH_REMATCH[1]}")
+    fi
+done < <(efibootmgr -v)
+if (( ${#silen_entries[@]} == 0 )); then
+    if ! efibootmgr -c -d "/dev/$disk_name" -p "$part_number" \
+        -L "Silen Linux" -l "$loader" >/dev/null; then
+        echo "silen-boot-sync: EFI NVRAM is not writable; will retry on boot" >&2
+        exit 0
+    fi
+fi
+# Never delete or rewrite existing firmware entries. A Fedora entry can belong
+# to another installation that shares this ESP. Only Silen entries are updated.
+silen_entries=()
+while IFS= read -r line; do
+    [[ $line =~ ^Boot([0-9A-Fa-f]{4}) ]] || continue
+    if is_current_silen "$line"; then
+        silen_entries+=("${BASH_REMATCH[1]}")
+    fi
+done < <(efibootmgr -v)
+for entry in "${silen_entries[@]}"; do
+    efibootmgr -b "$entry" -L "Silen Linux" >/dev/null || true
+done
+if (( ${#silen_entries[@]} > 0 )); then
+    order=$(efibootmgr | sed -n 's/^BootOrder: //p' | tr -d ' ')
+    for entry in "${silen_entries[@]}"; do
+        order=",$order,"
+        order=${order//,$entry,/}
+        order=${order#,}
+        order=${order%,}
+        order=${order//,,/,}
+    done
+    new_order=""
+    for entry in "${silen_entries[@]}"; do
+        new_order="${new_order:+$new_order,}$entry"
+    done
+    order="${new_order}${order:+,$order}"
+    efibootmgr -o "$order" >/dev/null || true
+fi

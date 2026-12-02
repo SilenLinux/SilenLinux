@@ -1,6 +1,6 @@
 [Plymouth Theme]
 Name=Silen
-Description=Silen Linux live boot
+Description=Silen Linux boot
 ModuleName=script
 
 [script]

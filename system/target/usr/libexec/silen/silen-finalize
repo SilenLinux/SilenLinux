@@ -1,0 +1,50 @@
+#!/bin/bash
+set -Eeuo pipefail
+export LC_ALL=C.UTF-8
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+log() { printf 'silen-finalize: %s\n' "$*"; }
+install -d -m0755 /etc/default /etc/grub.d /etc/systemd/resolved.conf.d \
+    /etc/NetworkManager/conf.d /etc/profile.d /etc/dracut.conf.d
+if [[ ! -s /etc/locale.conf ]]; then
+    printf 'LANG=en_US.UTF-8\nLANGUAGE=en\n' > /etc/locale.conf
+fi
+chown root:root /etc/locale.conf
+chmod 0644 /etc/locale.conf
+if command -v restorecon >/dev/null; then restorecon -F /etc/locale.conf; fi
+if [[ -s /etc/os-release && ! /etc/os-release -ef /usr/lib/os-release ]]; then
+    install -m0644 /etc/os-release /usr/lib/os-release
+fi
+ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+install -d -m0755 /etc/systemd/system/multi-user.target.wants
+ln -sfn /usr/lib/systemd/system/silen-boot-sync.service \
+    /etc/systemd/system/multi-user.target.wants/silen-boot-sync.service
+if [[ ! -f /etc/default/grub ]]; then
+    : > /etc/default/grub
+fi
+for key in GRUB_DISTRIBUTOR GRUB_DISABLE_RECOVERY GRUB_DISABLE_OS_PROBER \
+    GRUB_TIMEOUT GRUB_TIMEOUT_STYLE GRUB_DISABLE_SUBMENU GRUB_THEME; do
+    sed -i "/^$key=/d" /etc/default/grub
+done
+cat >> /etc/default/grub <<'GRUB'
+GRUB_DISTRIBUTOR="Silen Linux"
+GRUB_DISABLE_RECOVERY=true
+GRUB_DISABLE_OS_PROBER=true
+GRUB_TIMEOUT=5
+GRUB_TIMEOUT_STYLE=menu
+GRUB_DISABLE_SUBMENU=false
+GRUB
+if [[ -d /sys/firmware/efi ]]; then
+    cat > /etc/grub.d/40_custom <<'GRUB'
+#!/bin/sh
+exec tail -n +3 "$0"
+menuentry 'UEFI Firmware Settings' --id 'uefi-firmware' {
+    fwsetup
+}
+GRUB
+    chmod 0755 /etc/grub.d/40_custom
+fi
+if command -v grub2-mkconfig >/dev/null && [[ -d /boot/grub2 ]]; then
+    grub2-mkconfig -o /boot/grub2/grub.cfg
+fi
+/usr/libexec/silen/silen-boot-sync
+log "installed-system configuration complete"

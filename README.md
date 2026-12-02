@@ -14,7 +14,10 @@ manager, a terminal, a browser, a file manager, and the normal Fedora tooling
 underneath.
 
 The live session is temporary. Changes made while running from the ISO last
-until shutdown. A UEFI system with Secure Boot disabled is required.
+until shutdown. A UEFI system with Secure Boot disabled is required. Installed
+systems use Silen `/etc/os-release` and `/usr/lib/os-release` branding, support
+English, German and French locales, and use systemd-resolved with public DNS
+fallbacks.
 
 ## At a glance
 
@@ -30,9 +33,10 @@ until shutdown. A UEFI system with Secure Boot disabled is required.
 | Persistence | None; live changes are discarded at shutdown |
 
 The live image checks the Fedora 45 repository asynchronously, supports both
-Wi-Fi and Ethernet, and walks through localization, account creation, and disk
-selection. Validation builds keep physical writes disabled until the disposable
-VM installation path has been fully validated.
+Wi-Fi and Ethernet, and walks through localization (including a searchable
+timezone picker), account creation, and disk selection. Validation builds keep
+physical writes disabled until the disposable VM installation path has been
+fully validated.
 
 ## Basic InstantWM navigation
 

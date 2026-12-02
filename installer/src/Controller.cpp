@@ -1,6 +1,9 @@
 #include "Controller.h"
 #include <QFile>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
+#include <QLocale>
 #include <QNetworkInformation>
 #include <QNetworkInterface>
 #include <QNetworkReply>
@@ -8,6 +11,7 @@
 #include <QTimeZone>
 #include <QTimer>
 #include <QXmlStreamReader>
+#include <algorithm>
 #include <pwd.h>
 
 namespace {
@@ -17,6 +21,11 @@ constexpr auto kRepositoryUrl =
     "Everything/x86_64/os/repodata/repomd.xml";
 constexpr auto kInternetUrl = "https://fedoraproject.org/static/hotspot.txt";
 constexpr int kRequestTimeoutMs = 12000;
+constexpr int kAuthorizationTimeoutMs = 120000;
+constexpr int kProgressTimeoutMs = 600000;
+constexpr auto kProgressPrefix = "@@SILEN_PROGRESS@@";
+constexpr qsizetype kProgressPrefixLength =
+    static_cast<qsizetype>(sizeof("@@SILEN_PROGRESS@@") - 1);
 
 QNetworkRequest requestFor(const char *url) {
   QNetworkRequest request{QUrl(QString::fromLatin1(url))};
@@ -47,17 +56,47 @@ Controller::Controller() {
   });
   backend.setProcessChannelMode(QProcess::MergedChannels);
   connect(&backend, &QProcess::readyReadStandardOutput, this, [this] {
-    emit message(QString::fromUtf8(backend.readAllStandardOutput()));
+    consumeBackendOutput();
+    authorizationTimer->stop();
+    progressTimer->start(kProgressTimeoutMs);
   });
   connect(&backend, &QProcess::finished, this,
           [this](int code, QProcess::ExitStatus status) {
-            emit completed(code == 0 && status == QProcess::NormalExit);
+            authorizationTimer->stop();
+            progressTimer->stop();
+            consumeBackendOutput();
+            if (!backendBuffer.isEmpty()) {
+              emit message(QString::fromUtf8(backendBuffer));
+              backendBuffer.clear();
+            }
+            reportInstall(code == 0 && status == QProcess::NormalExit);
           });
   connect(&backend, &QProcess::errorOccurred, this, [this](auto error) {
     if (error == QProcess::FailedToStart) {
-      emit message(backend.errorString());
-      emit completed(false);
+      authorizationTimer->stop();
+      progressTimer->stop();
+      emit message("Installation stopped: could not start the privileged "
+                   "installer: " + backend.errorString() + "\n");
+      reportInstall(false);
     }
+  });
+
+  authorizationTimer = new QTimer(this);
+  authorizationTimer->setSingleShot(true);
+  connect(authorizationTimer, &QTimer::timeout, this, [this] {
+    emit message("Installation stopped: the authorization prompt did not "
+                 "complete. Use the live environment password shown in the "
+                 "sidebar, then retry.\n");
+    stopBackend();
+    reportInstall(false);
+  });
+  progressTimer = new QTimer(this);
+  progressTimer->setSingleShot(true);
+  connect(progressTimer, &QTimer::timeout, this, [this] {
+    emit message("Installation stopped: the installer stopped responding. "
+                 "See /var/log/silen-install.log for details.\n");
+    stopBackend();
+    reportInstall(false);
   });
 
   auto *timer = new QTimer(this);
@@ -101,16 +140,63 @@ QString Controller::connectivityMessage() const {
   return {};
 }
 
-bool Controller::validationGuest() const {
-  QFile dmi("/sys/class/dmi/id/product_name");
-  return dmi.open(QIODevice::ReadOnly) &&
-         dmi.readAll().trimmed() == "Silen Installer Validation";
-}
-
 QStringList Controller::zones() const {
   QStringList list;
   for (const auto &id : QTimeZone::availableTimeZoneIds())
     list.append(QString::fromUtf8(id));
+  return list;
+}
+
+QVariantList Controller::timeZones() const {
+  static const QVariantList list = [] {
+    QVariantList result;
+    for (const auto &id : QTimeZone::availableTimeZoneIds()) {
+      const QTimeZone zone(id);
+      if (!zone.isValid())
+        continue;
+      const QString identifier = QString::fromUtf8(id);
+      QStringList parts = identifier.split('/');
+      const QString city = parts.takeLast().replace('_', ' ');
+      const QString country =
+          identifier == "UTC"
+              ? QStringLiteral("Coordinated Universal Time")
+              : QLocale::territoryToString(zone.territory());
+      const QString label =
+          country.isEmpty()
+              ? QString("%1 — %2").arg(identifier, city)
+              : QString("%1 — %2, %3").arg(identifier, city, country);
+      result.append(QVariantMap{{QStringLiteral("id"), identifier},
+                                  {QStringLiteral("label"), label}});
+    }
+    std::sort(result.begin(), result.end(),
+              [](const QVariant &left, const QVariant &right) {
+                return left.toMap()
+                           .value("label")
+                           .toString()
+                           .localeAwareCompare(right.toMap()
+                                                   .value("label")
+                                                   .toString()) < 0;
+              });
+    return result;
+  }();
+  return list;
+}
+
+QVariantList Controller::languages() const {
+  static const QVariantList list = {
+      QVariantMap{{QStringLiteral("code"), QStringLiteral("en")},
+                  {QStringLiteral("label"), QStringLiteral("English")},
+                  {QStringLiteral("locale"), QStringLiteral("en_US.UTF-8")},
+                  {QStringLiteral("layout"), QStringLiteral("us")}},
+      QVariantMap{{QStringLiteral("code"), QStringLiteral("de")},
+                  {QStringLiteral("label"), QStringLiteral("Deutsch")},
+                  {QStringLiteral("locale"), QStringLiteral("de_DE.UTF-8")},
+                  {QStringLiteral("layout"), QStringLiteral("de")}},
+      QVariantMap{{QStringLiteral("code"), QStringLiteral("fr")},
+                  {QStringLiteral("label"), QStringLiteral("Français")},
+                  {QStringLiteral("locale"), QStringLiteral("fr_FR.UTF-8")},
+                  {QStringLiteral("layout"), QStringLiteral("fr")}},
+  };
   return list;
 }
 
@@ -212,6 +298,10 @@ void Controller::checkInternet(const QString &repositoryError) {
 }
 
 void Controller::finish(ConnectivityState next, const QString &reason) {
+#ifdef SILEN_UI_TESTS
+  if (testOnlineOverride)
+    return;
+#endif
   pending = false;
   state = next;
   detail = reason;
@@ -248,36 +338,107 @@ QString Controller::accountError(QString full, QString user, QString host,
            .match(host)
            .hasMatch())
     return "Enter a valid hostname.";
-  if (pass.size() < 10 || pass.size() > 128 ||
-      pass.contains(QRegularExpression("[\\x00-\\x1f]")))
-    return "Use 10 to 128 printable characters for the password.";
+  if (pass.isEmpty() || pass.size() > 4096 ||
+      pass.contains(QRegularExpression("[\\x00-\\x1f\\x7f]")))
+    return "Enter a password of up to 4096 printable characters.";
   return pass == confirm ? QString() : QString("The passwords must match.");
 }
 
-void Controller::install(QVariantMap request) {
-  if (!validationGuest()) {
-    emit message("Installation is disabled on physical hardware until "
-                 "validation is complete.\n");
-    emit completed(false);
+void Controller::reportInstall(bool success) {
+  if (installReported)
+    return;
+  installReported = true;
+  authorizationTimer->stop();
+  progressTimer->stop();
+  if (success) {
+    percent = 100;
+    stage = QStringLiteral("Installation complete");
+    progressInfo.clear();
+  } else {
+    stage = QStringLiteral("Installation failed");
+  }
+  emit progressChanged();
+  emit completed(success);
+}
+
+void Controller::consumeBackendOutput() {
+  backendBuffer.append(backend.readAllStandardOutput());
+  qsizetype newline = -1;
+  while ((newline = backendBuffer.indexOf('\n')) >= 0) {
+    const QByteArray line = backendBuffer.left(newline + 1);
+    backendBuffer.remove(0, newline + 1);
+    handleBackendLine(line);
+  }
+}
+
+void Controller::handleBackendLine(const QByteArray &line) {
+  const QString text = QString::fromUtf8(line);
+  if (!text.startsWith(QString::fromLatin1(kProgressPrefix))) {
+    emit message(text);
     return;
   }
+  const QByteArray payload = line.mid(kProgressPrefixLength).trimmed();
+  QJsonParseError error;
+  const QJsonDocument document = QJsonDocument::fromJson(payload, &error);
+  if (error.error != QJsonParseError::NoError || !document.isObject())
+    return;
+  const QJsonObject object = document.object();
+  const int next = qBound(0, object.value("percent").toInt(percent), 100);
+  const QString nextStage = object.value("stage").toString(stage);
+  const QString nextInfo = object.value("detail").toString();
+  if (next == percent && nextStage == stage && nextInfo == progressInfo)
+    return;
+  percent = next;
+  stage = nextStage;
+  progressInfo = nextInfo;
+  emit progressChanged();
+}
+
+bool Controller::reboot() {
+  if (backend.state() != QProcess::NotRunning)
+    return false;
+  return QProcess::startDetached("/usr/bin/systemctl", {"reboot"});
+}
+
+void Controller::stopBackend() {
+  if (backend.state() == QProcess::NotRunning)
+    return;
+  backend.terminate();
+  QTimer::singleShot(5000, &backend, &QProcess::kill);
+}
+
+void Controller::install(QVariantMap request) {
+#ifdef SILEN_UI_TESTS
+  if (interceptInstall) {
+    emit installRequested(request);
+    return;
+  }
+#endif
+  installReported = false;
+  backendBuffer.clear();
+  percent = 0;
+  stage = QStringLiteral("Waiting for authorization");
+  progressInfo.clear();
+  emit progressChanged();
+  authorizationTimer->stop();
+  progressTimer->stop();
   if (!online()) {
-    emit message("The installation repository is not reachable. Check the "
-                 "network connection and retry.\n");
-    emit completed(false);
+    emit message("Installation stopped: the installation repository is not "
+                 "reachable. Check the network connection and retry.\n");
+    reportInstall(false);
     return;
   }
   if (backend.state() != QProcess::NotRunning) {
-    emit message("An installation is already running.\n");
-    emit completed(false);
+    emit message("Installation stopped: an installation is already running.\n");
+    reportInstall(false);
     return;
   }
-  if (request.value("serial").toString().isEmpty() ||
-      request.value("serial") != request.value("confirm")) {
-    emit message("The disk confirmation does not match the selected disk.\n");
-    emit completed(false);
+  if (request.value("serial").toString().isEmpty()) {
+    emit message("Installation stopped: select a disk before installing.\n");
+    reportInstall(false);
     return;
   }
+  authorizationTimer->start(kAuthorizationTimeoutMs);
   backend.start("/usr/bin/pkexec", {"/usr/libexec/silen/install.py"});
   backend.write(
       QJsonDocument::fromVariant(request).toJson(QJsonDocument::Compact) +

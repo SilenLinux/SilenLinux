@@ -1,0 +1,8 @@
+[SddmGreeterTheme]
+Name=Silen
+Description=Silen Linux login theme
+Author=Silen Linux
+Copyright=Silen Linux
+License=LicenseRef-Silen
+Type=sddm-theme
+Version=1.0
