@@ -11,7 +11,7 @@ ApplicationWindow {
     minimumWidth: 520
     minimumHeight: 380
     title: "Silen Installer"
-    color: "#14161b"
+    color: "#141414"
     font.family: "Noto Sans"
     font.pixelSize: 14
     palette.windowText: ink
@@ -21,23 +21,23 @@ ApplicationWindow {
     palette.window: color
     palette.button: surface
     palette.highlight: accent
-    palette.highlightedText: "#152030"
+    palette.highlightedText: "#141414"
     palette.placeholderText: muted
     palette.disabled.windowText: muted
     palette.disabled.text: muted
     palette.disabled.buttonText: muted
 
-    readonly property color ink: "#e8e9ed"
-    readonly property color muted: "#a4aab5"
-    readonly property color accent: "#b3c4dd"
-    readonly property color sidebar: "#101216"
-    readonly property color surface: "#1c1f25"
-    readonly property color border: "#333843"
-    readonly property color selected: "#28323f"
+    readonly property color ink: "#e8e8e8"
+    readonly property color muted: "#999999"
+    readonly property color accent: "#dddddd"
+    readonly property color sidebar: "#101010"
+    readonly property color surface: "#1c1c1c"
+    readonly property color border: "#2c2c2c"
+    readonly property color selected: "#252525"
     readonly property color good: "#adc7b9"
     readonly property color caution: "#e5bf8d"
     readonly property color danger: "#f2aaa9"
-    readonly property int inset: width < 780 ? 20 : 40
+    readonly property int inset: width < 780 ? 20 : 36
     readonly property var steps: ["Welcome", "Localization", "Account", "Disk", "Summary", "Installation"]
     readonly property var locales: ["en_US.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8"]
     readonly property var keyboards: ["us", "de", "fr"]
@@ -145,7 +145,7 @@ ApplicationWindow {
     }
     component Heading: Copy {
         color: win.ink
-        font.pixelSize: 28
+        font.pixelSize: 22
         font.weight: Font.DemiBold
         lineHeight: 1.05
     }
@@ -214,7 +214,7 @@ ApplicationWindow {
         contentItem: Label {
             text: button.text
             font: button.font
-            color: button.enabled && button.primary ? "#152030" : button.enabled ? win.ink : win.muted
+            color: button.enabled && button.primary ? "#141414" : button.enabled ? win.ink : win.muted
             textFormat: Text.PlainText
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
@@ -224,13 +224,13 @@ ApplicationWindow {
             color: {
                 if (!button.enabled) return win.surface
                 if (button.primary) {
-                    if (button.destructive) return button.down ? "#d79594" : button.hovered ? "#ffc0bd" : win.danger
-                    return button.down ? "#9baec9" : button.hovered ? "#c6d5eb" : win.accent
+                    if (button.destructive) return button.down ? "#b98282" : button.hovered ? "#dfb1b1" : win.danger
+                    return button.down ? "#bdbdbd" : button.hovered ? "#eeeeee" : win.accent
                 }
                 return button.down || button.hovered ? win.selected : win.surface
             }
             border.width: button.visualFocus ? 2 : 1
-            border.color: button.visualFocus ? (button.primary && button.enabled ? "#152030" : win.accent)
+            border.color: button.visualFocus ? (button.primary && button.enabled ? "#141414" : win.accent)
                                              : button.primary && button.enabled ? "transparent" : win.border
         }
     }
@@ -244,7 +244,7 @@ ApplicationWindow {
         color: win.ink
         placeholderTextColor: win.muted
         selectionColor: win.accent
-        selectedTextColor: "#152030"
+        selectedTextColor: "#141414"
         background: Rectangle {
             radius: 5
             color: win.surface
@@ -333,7 +333,7 @@ ApplicationWindow {
         header: Label {
             text: panel.title
             color: win.ink
-            font.pixelSize: 21
+            font.pixelSize: 18
             font.weight: Font.DemiBold
             topPadding: 20
             leftPadding: 22
@@ -365,20 +365,20 @@ ApplicationWindow {
         spacing: 0
         Rectangle {
             color: win.sidebar
-            Layout.preferredWidth: win.width < 780 ? 142 : 208
+            Layout.preferredWidth: win.width < 780 ? 140 : 176
             Layout.fillHeight: true
             Rectangle { width: 1; height: parent.height; anchors.right: parent.right; color: win.border }
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: win.width < 780 ? 10 : 18
+                anchors.margins: win.width < 780 ? 10 : 14
                 spacing: 3
                 RowLayout {
                     Layout.leftMargin: 7
                     Layout.topMargin: 12
-                    Layout.bottomMargin: 25
+                    Layout.bottomMargin: 28
                     spacing: 8
                     Glyph { symbol: "logo"; Layout.preferredWidth: 25; Layout.preferredHeight: 25 }
-                    Label { text: "Silen Linux"; color: win.ink; font.pixelSize: win.width < 780 ? 15 : 18; font.weight: Font.DemiBold }
+                    Label { text: "Silen Linux"; color: win.ink; font.pixelSize: win.width < 780 ? 14 : 16; font.weight: Font.DemiBold }
                 }
                 Repeater {
                     model: win.steps
@@ -396,12 +396,12 @@ ApplicationWindow {
                         onClicked: win.navigate(index)
                         contentItem: RowLayout {
                             spacing: 7
-                            Glyph { symbol: nav.finished ? "check" : "dot"; tint: nav.finished ? win.good : nav.current ? win.accent : "#656c79" }
+                            Glyph { symbol: nav.finished ? "check" : "dot"; tint: nav.current ? win.ink : "#666666" }
                             Label { Layout.fillWidth: true; text: nav.text; color: nav.current ? win.ink : win.muted; font.weight: nav.current ? Font.DemiBold : Font.Normal }
                         }
                         background: Rectangle {
                             radius: 5
-                            color: nav.current || (nav.enabled && nav.hovered) ? win.selected : "transparent"
+                            color: nav.enabled && nav.hovered ? win.surface : "transparent"
                             border.width: nav.visualFocus ? 1 : 0
                             border.color: win.accent
                             Rectangle {
@@ -419,7 +419,7 @@ ApplicationWindow {
                     Layout.leftMargin: 7
                     Layout.topMargin: 9
                     Layout.bottomMargin: 4
-                    text: "First Light · 1.0"
+                    text: "Version 1.0"
                     font.pixelSize: 12
                 }
             }
@@ -441,7 +441,7 @@ ApplicationWindow {
                     implicitHeight: pages.implicitHeight + 2 * win.inset
                     ColumnLayout {
                         id: pages
-                        width: Math.min(780, parent.width - 2 * win.inset)
+                        width: Math.min(720, parent.width - 2 * win.inset)
                         x: (parent.width - width) / 2
                         y: win.inset
                         spacing: 0
@@ -450,20 +450,19 @@ ApplicationWindow {
                             visible: win.step === 0
                             Layout.fillWidth: true
                             spacing: 13
-                            Heading { text: "Install Silen Linux"; font.pixelSize: win.width < 780 ? 28 : 35 }
-                            Copy { text: "Reliable by default. Powerful when you want it."; font.pixelSize: 16; color: win.ink }
                             Image {
                                 id: welcomeArt
                                 objectName: "welcomeArt"
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: Math.min(235, width * 0.343)
+                                Layout.preferredHeight: Math.min(190, width * 0.3)
                                 Layout.topMargin: 6
                                 Layout.bottomMargin: 6
                                 source: "qrc:/artwork/installer-pic.png"
                                 fillMode: Image.PreserveAspectCrop
                                 clip: true
                             }
-                            Copy { text: "Set up the InstantWM desktop on a dedicated disk. You’ll need internet access, 64-bit UEFI and an eligible disk of at least 16 GiB." }
+                            Heading { text: "Install Silen Linux"; Layout.topMargin: 8 }
+                            Copy { text: "Set up the InstantWM desktop. Installation requires internet access, 64-bit UEFI and a disk with at least 16 GiB." }
                             Rule { Layout.topMargin: 4; Layout.bottomMargin: 2 }
                             RowLayout {
                                 spacing: 8
@@ -483,8 +482,8 @@ ApplicationWindow {
                             visible: win.step === 1
                             Layout.fillWidth: true
                             spacing: 13
-                            Heading { text: "Localization" }
-                            Copy { text: "Choose your system language, regional formats, keyboard layout and time zone." }
+                            Heading { text: "Language and region" }
+
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 Layout.maximumWidth: 560
@@ -533,7 +532,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             spacing: 12
                             Heading { text: "Account" }
-                            Copy { text: "Create the administrator account you’ll use to sign in and approve system changes." }
+                            Copy { text: "Use this account to sign in and administer your system." }
                             GridLayout {
                                 Layout.fillWidth: true
                                 Layout.maximumWidth: 660
@@ -706,7 +705,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             spacing: 14
                             Heading { text: "Review installation" }
-                            Copy { text: "Verify the settings and the destination disk. Select an earlier step in the sidebar to make changes." }
+                            Copy { text: "Check the settings before erasing the selected disk." }
                             Rule { Layout.topMargin: 7 }
                             GridLayout {
                                 Layout.fillWidth: true
@@ -745,25 +744,30 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.topMargin: 10
                                 spacing: 10
-                                Caption { text: win.installer.progressStage; font.pixelSize: 18 }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    text: win.installer.progressStage
+                                    font.weight: Font.Medium
+                                }
                                 Label {
-                                    objectName: "packageCount"
+                                    objectName: "progressPercent"
                                     visible: win.installer.progressTotal > 0
-                                    text: visible ? qsTr("%1 / %2 packages").arg(win.installer.progressCompleted).arg(win.installer.progressTotal) : ""
-                                    color: win.muted
+                                    text: visible ? Math.floor(100 * win.installer.progressCompleted / win.installer.progressTotal) + "%" : ""
+                                    color: win.ink
+                                    font.features: { "tnum": 1 }
                                 }
                             }
                             ProgressBar {
                                 id: bar
                                 objectName: "installProgress"
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 18
+                                Layout.preferredHeight: 4
                                 from: 0
                                 to: Math.max(1, win.installer.progressTotal)
                                 value: win.installer.progressCompleted
                                 indeterminate: win.installer.progressTotal === 0
                                 Accessible.name: win.installer.progressStage
-                                background: Rectangle { radius: 4; color: win.surface; border.color: win.border }
+                                background: Rectangle { radius: 2; color: win.border }
                                 contentItem: Item {
                                     id: track
                                     clip: true
@@ -771,7 +775,7 @@ ApplicationWindow {
                                         visible: !bar.indeterminate
                                         width: bar.visualPosition * track.width
                                         height: track.height
-                                        radius: 4
+                                        radius: 2
                                         color: win.accent
                                     }
                                     Rectangle {
@@ -779,17 +783,23 @@ ApplicationWindow {
                                         visible: bar.indeterminate
                                         width: Math.min(115, track.width * 0.3)
                                         height: track.height
-                                        radius: 4
+                                        radius: 2
                                         color: win.accent
                                         NumberAnimation on x {
-                                            running: pulse.visible
+                                            running: pulse.visible && win.busy && win.step === 5
                                             from: -pulse.width
                                             to: track.width
-                                            duration: 1350
+                                            duration: 1800
                                             loops: Animation.Infinite
                                         }
                                     }
                                 }
+                            }
+                            Copy {
+                                objectName: "packageCount"
+                                visible: win.installer.progressTotal > 0
+                                text: visible ? qsTr("%1 / %2 packages").arg(win.installer.progressCompleted).arg(win.installer.progressTotal) : ""
+                                font.pixelSize: 12
                             }
                             Copy {
                                 visible: text.length > 0
@@ -807,7 +817,7 @@ ApplicationWindow {
                             spacing: 14
                             RowLayout {
                                 spacing: 10
-                                Glyph { symbol: win.success ? "check" : "warning"; tint: win.success ? win.good : win.danger; Layout.preferredWidth: 27; Layout.preferredHeight: 27 }
+                                Glyph { symbol: win.success ? "check" : "warning"; tint: win.success ? win.good : win.danger; Layout.preferredWidth: 20; Layout.preferredHeight: 20 }
                                 Heading { text: win.success ? "Installation complete" : "Installation failed" }
                             }
                             Copy {

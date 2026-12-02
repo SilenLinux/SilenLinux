@@ -215,10 +215,17 @@ int main(int argc, char **argv) {
       auto *count = window->findChild<QObject *>("packageCount");
       if (!count || count->property("text").toString() != "607 / 607 packages")
         throw std::runtime_error("measured package count was not shown");
+      auto *percent = window->findChild<QObject *>("progressPercent");
+      if (!percent || percent->property("text").toString() != "100%")
+        throw std::runtime_error("measured percentage was not shown");
+      controller.receiveBackendLineForTest(R"(@@SILEN_PROGRESS@@ {"stage":"Installing packages","completed":218,"total":607})");
+      QTest::qWait(100);
+      if (percent->property("text").toString() != "35%")
+        throw std::runtime_error("stage percentage was not calculated");
       if (!window->grabWindow().save(out.filePath("progress-packages.png")))
         return 1;
       controller.receiveBackendLineForTest(R"(@@SILEN_PROGRESS@@ {"stage":"Creating the administrator account","completed":null,"total":null})");
-      if (count->property("visible").toBool() ||
+      if (count->property("visible").toBool() || percent->property("visible").toBool() ||
           !window->findChild<QObject *>("installProgress")->property("indeterminate").toBool())
         throw std::runtime_error("package counter persisted into account creation");
       emit controller.completed(false);
