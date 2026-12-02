@@ -1,4 +1,4 @@
-exec_once = ["swaybg -m fit -i /usr/share/plymouth/themes/silen/splash.png", "/usr/libexec/polkit-mate-authentication-agent-1"]
+exec_once = ["swaybg -m fit -i /usr/share/backgrounds/silen/default.png", "/usr/libexec/polkit-mate-authentication-agent-1"]
 
 [[keybinds]]
 modifiers = ["super"]

@@ -24,16 +24,30 @@ tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owne
 install -m644 ../branding/plymouth/installer-pic.png "$sources/installer-pic.png"
 build_rpm ../packages/silen-installer.spec
 
-# Fetch the Cargo.lock-pinned crates before rpmbuild so RPM and SRPM builds
-# both work offline. The project-local cache never uses the user's Cargo setup.
-nocturne="$PWD/../desktop/nocturne-launcher"
-stage=$(mktemp -d "$PWD/cache/nocturne-source.XXXXXXXX")
+# Lock Rust dependencies into each source RPM. The RPM builds run offline
+# and a clean checkout only needs the snapshot and the public Cargo sources.
+stage=$(mktemp -d "$PWD/cache/desktop-source.XXXXXXXX")
 trap 'find "$stage" -depth -delete' EXIT
-install -d "$stage/nocturne-launcher/.cargo"
-cp -R "$nocturne"/{Cargo.toml,Cargo.lock,LICENSE,README.md,src} "$stage/nocturne-launcher/"
-cd "$stage/nocturne-launcher"
-CARGO_HOME="$sources/../nocturne-cargo" cargo vendor --locked vendor > .cargo/config.toml
-cd - >/dev/null
-tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
-    -C "$stage" -czf "$sources/nocturne-launcher.tar.gz" nocturne-launcher
-build_rpm ../packages/nocturne-launcher.spec
+package_rust() {
+    local source_dir=$1 rpm_spec=$2 entry
+    shift 2
+    local source_root="$stage/$source_dir"
+    install -d "$source_root/.cargo"
+    for entry in Cargo.toml Cargo.lock LICENSE README.md src "$@"; do
+        cp -R "../desktop/$source_dir/$entry" "$source_root/"
+    done
+    (
+        cd "$source_root"
+        CARGO_HOME="$sources/../${source_dir%%-*}-cargo" cargo vendor --locked vendor > .cargo/config.toml
+    )
+    tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+        -C "$stage" -czf "$sources/$source_dir.tar.gz" "$source_dir"
+    if [[ $source_dir == instantwm-source ]]; then
+        install -m644 ../packages/instantwm-monitor-config-ownership.patch "$sources/"
+        CARGO_TARGET_DIR="$PWD/cache/instantwm-source-target" build_rpm "../packages/$rpm_spec"
+    else
+        build_rpm "../packages/$rpm_spec"
+    fi
+}
+package_rust instantwm-source instantwm.spec build.rs instantwm.1 resources tests
+package_rust nocturne-launcher nocturne-launcher.spec

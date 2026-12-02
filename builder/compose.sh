@@ -28,6 +28,9 @@ install)
     install -Dm644 /src/branding/fastfetch.txt "$root/usr/share/silen/fastfetch.txt"
     install -d "$root/usr/share/plymouth/themes/silen"
     install -m644 /src/branding/plymouth/{silen.plymouth,silen.script,splash.png} "$root/usr/share/plymouth/themes/silen/"
+    wallpaper_dir="$root/usr/share/backgrounds/silen"
+    install -d "$wallpaper_dir"
+    install -m644 /src/branding/wallpapers/*.png "$wallpaper_dir/"
     install -d "$root/usr/share/sddm/themes/silen"
     cp -a /src/branding/sddm/. "$root/usr/share/sddm/themes/silen/"
     # Build the persistent defaults from explicitly selected source files.
@@ -38,7 +41,7 @@ install)
     for pkg in "${local_rpms[@]}"; do
         [[ ${pkg##*/} != silen-installer-* ]] && cp "$pkg" "$target/rpms/"
     done
-    for path in etc/skel etc/sddm.conf.d etc/xdg/xdg-desktop-portal etc/plymouth/plymouthd.conf usr/bin/silen-instantwm usr/share/wayland-sessions/silen-instantwm.desktop usr/share/silen/fastfetch.txt usr/share/plymouth/themes/silen usr/share/sddm/themes/silen; do
+    for path in etc/skel etc/sddm.conf.d etc/xdg/user-dirs.defaults etc/systemd/user/xdg-user-dirs.service.d etc/xdg/xdg-desktop-portal etc/plymouth/plymouthd.conf usr/bin/silen-instantwm usr/share/wayland-sessions/silen-instantwm.desktop usr/share/silen/fastfetch.txt usr/share/plymouth/themes/silen usr/share/sddm/themes/silen usr/share/backgrounds/silen; do
         (cd "$root" && cp -a --parents "$path" "$defaults/")
     done
     if [[ -d /src/system/target ]]; then cp -a /src/system/target/. "$defaults/"; fi

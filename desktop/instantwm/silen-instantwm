@@ -12,6 +12,10 @@ if [ -z "${LANGUAGE:-}" ]; then
     LANGUAGE="${LANG%%.*}"
     export LANGUAGE
 fi
+user_dirs="${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs"
+if [ ! -e "$user_dirs" ] && [ ! -L "$user_dirs" ]; then
+    /usr/bin/xdg-user-dirs-update
+fi
 export XDG_CURRENT_DESKTOP=instantwm XDG_SESSION_TYPE=wayland TERMINAL=foot BROWSER=firefox
 export INSTANTWM_AUTOSTART=0 QT_QPA_PLATFORM=wayland MOZ_ENABLE_WAYLAND=1
 exec /usr/bin/instantwm --backend drm

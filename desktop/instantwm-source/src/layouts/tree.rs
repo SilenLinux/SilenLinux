@@ -1,0 +1,548 @@
+//! Backend-independent manual tiling tree.
+//!
+//! A tree belongs to one monitor/tag-mask pair.  Splits are weighted n-ary
+//! runs.  Construction is deliberately private and canonicalises adjacent
+//! splits on the same axis, so the rest of the window manager cannot create a
+//! one-child split, a non-positive weight, or redundant same-axis nesting.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::config::config_toml::NewWindowPlacement;
+use crate::types::{Point, Rect, Size, WindowId};
+
+const EPSILON: f64 = 1.0e-9;
+const IDEAL_TILED_ASPECT_RATIO: f64 = 4.0 / 3.0;
+const MIN_HEALTHY_ASPECT_RATIO: f64 = 0.5;
+const MAX_HEALTHY_ASPECT_RATIO: f64 = 2.5;
+const MIN_HEALTHY_WORK_FRACTION: i32 = 4;
+const AUTO_RESIZE_NEW_ROOT_WEIGHT: f64 = 0.4;
+
+mod constraints;
+mod geometry;
+mod insertion;
+mod placement;
+mod placement_ops;
+mod placement_session;
+mod presets;
+mod resize_commands;
+mod resize_ops;
+mod types;
+use constraints::*;
+use placement_ops::*;
+pub(crate) use placement_session::PlacementHitboxes;
+#[cfg(test)]
+use presets::equal_run;
+use presets::{build_grid, build_master_stack};
+use resize_ops::*;
+pub use types::{Axis, CommandConfig, PlacementTarget, Preset, Side};
+use types::{DEFAULT_MINIMUM_WEIGHT, DEFAULT_RESIZE_STEP};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct SplitId(u64);
+
+#[derive(Debug, Clone)]
+struct WeightedNode {
+    node: Node,
+    weight: f64,
+}
+
+impl PartialEq for WeightedNode {
+    fn eq(&self, other: &Self) -> bool {
+        self.weight.to_bits() == other.weight.to_bits() && self.node == other.node
+    }
+}
+
+impl Eq for WeightedNode {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Split {
+    id: SplitId,
+    axis: Axis,
+    // Invariant: at least two children, all finite positive weights summing to 1.
+    children: Vec<WeightedNode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Node {
+    Window(WindowId),
+    Split(Split),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum NodeKey {
+    Window(WindowId),
+    Split(SplitId),
+}
+
+impl Node {
+    fn key(&self) -> NodeKey {
+        match self {
+            Self::Window(window) => NodeKey::Window(*window),
+            Self::Split(split) => NodeKey::Split(split.id),
+        }
+    }
+
+    fn contains_key(&self, key: NodeKey) -> bool {
+        self.key() == key
+            || matches!(self, Self::Split(split) if split.children.iter().any(|child| child.node.contains_key(key)))
+    }
+
+    //BOZO: is this a trivial forwarder? Why does it exist?
+    fn replace_key(self, key: NodeKey, replacement: Node) -> Self {
+        self.replace_key_once(key, &mut Some(replacement))
+    }
+
+    fn replace_key_once(self, key: NodeKey, replacement: &mut Option<Node>) -> Self {
+        // Keys are unique: move the replacement into its one destination and
+        // leave subsequent branches untouched. Cloning it at every visited
+        // node makes replacing a large subtree quadratic in the tree size.
+        if replacement.is_none() {
+            return self;
+        }
+        if self.key() == key {
+            return replacement.take().expect("replacement is still available");
+        }
+        match self {
+            Self::Window(window) => Self::Window(window),
+            Self::Split(split) => {
+                let id = split.id;
+                let axis = split.axis;
+                let children = split
+                    .children
+                    .into_iter()
+                    .map(|child| WeightedNode {
+                        node: child.node.replace_key_once(key, replacement),
+                        weight: child.weight,
+                    })
+                    .collect();
+                make_split(id, axis, children).expect("replacing a descendant cannot empty a split")
+            }
+        }
+    }
+}
+
+impl Node {
+    fn contains(&self, window: WindowId) -> bool {
+        match self {
+            Self::Window(candidate) => *candidate == window,
+            Self::Split(split) => split
+                .children
+                .iter()
+                .any(|child| child.node.contains(window)),
+        }
+    }
+
+    fn leaf_count(&self) -> usize {
+        match self {
+            Self::Window(_) => 1,
+            Self::Split(split) => split
+                .children
+                .iter()
+                .map(|child| child.node.leaf_count())
+                .sum(),
+        }
+    }
+
+    fn leaves(&self, output: &mut Vec<WindowId>) {
+        match self {
+            Self::Window(window) => output.push(*window),
+            Self::Split(split) => {
+                for child in &split.children {
+                    child.node.leaves(output);
+                }
+            }
+        }
+    }
+
+    fn remove(self, window: WindowId) -> Option<Self> {
+        match self {
+            Self::Window(candidate) => (candidate != window).then_some(Self::Window(candidate)),
+            Self::Split(split) => {
+                let children = split
+                    .children
+                    .into_iter()
+                    .filter_map(|child| {
+                        child.node.remove(window).map(|node| WeightedNode {
+                            node,
+                            weight: child.weight,
+                        })
+                    })
+                    .collect();
+                make_split(split.id, split.axis, children)
+            }
+        }
+    }
+
+    /// Visit every node with its rectangle inside `rect`.
+    fn layout(&self, rect: FRect, visit: &mut impl FnMut(&Node, FRect)) {
+        visit(self, rect);
+        let Self::Split(split) = self else {
+            return;
+        };
+        let mut offset = 0.0;
+        for (index, child) in split.children.iter().enumerate() {
+            // End the final child at the parent edge to contain accumulated
+            // floating point error.
+            let extent = if index + 1 == split.children.len() {
+                1.0 - offset
+            } else {
+                child.weight
+            };
+            let child_rect = match split.axis {
+                Axis::Vertical => FRect {
+                    x: rect.x + rect.w * offset,
+                    y: rect.y,
+                    w: rect.w * extent,
+                    h: rect.h,
+                },
+                Axis::Horizontal => FRect {
+                    x: rect.x,
+                    y: rect.y + rect.h * offset,
+                    w: rect.w,
+                    h: rect.h * extent,
+                },
+            };
+            child.node.layout(child_rect, visit);
+            offset += extent;
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum PlacementScope {
+    Node(NodeKey),
+    ChildRange {
+        parent: SplitId,
+        children: Vec<NodeKey>,
+    },
+    AlignedNode {
+        key: NodeKey,
+        seam: f64,
+        before: Vec<WindowId>,
+    },
+    AlignedChildRange {
+        parent: SplitId,
+        children: Vec<NodeKey>,
+        seam: f64,
+        before: Vec<WindowId>,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct EdgeCandidate {
+    scope: PlacementScope,
+    scope_depth: usize,
+    cross_span: f64,
+}
+
+/// A fully materialized placement outcome. Preview reads `source_slot`; apply
+/// commits `candidate`, so both operations necessarily describe the same tree.
+#[derive(Debug, Clone)]
+pub(crate) struct PlacementPlan {
+    target: PlacementTarget,
+    candidate: LayoutTree,
+    source_slot: Rect,
+}
+
+impl PlacementPlan {
+    pub(crate) fn source_slot(&self) -> Rect {
+        self.source_slot
+    }
+
+    pub(crate) fn into_tree(self) -> LayoutTree {
+        self.candidate
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct AutomaticInsertion {
+    score: f64,
+    target: WindowId,
+    axis: Axis,
+    newcomer_slot: Rect,
+    target_slot: Rect,
+    fits_constraints: bool,
+}
+
+impl AutomaticInsertion {
+    fn is_healthy(self, work_rect: Rect) -> bool {
+        let aspect =
+            f64::from(self.newcomer_slot.w.max(1)) / f64::from(self.newcomer_slot.h.max(1));
+        let target_aspect =
+            f64::from(self.target_slot.w.max(1)) / f64::from(self.target_slot.h.max(1));
+        self.fits_constraints
+            && self
+                .newcomer_slot
+                .w
+                .saturating_mul(MIN_HEALTHY_WORK_FRACTION)
+                >= work_rect.w
+            && self
+                .newcomer_slot
+                .h
+                .saturating_mul(MIN_HEALTHY_WORK_FRACTION)
+                >= work_rect.h
+            && (MIN_HEALTHY_ASPECT_RATIO..=MAX_HEALTHY_ASPECT_RATIO).contains(&aspect)
+            && (MIN_HEALTHY_ASPECT_RATIO..=MAX_HEALTHY_ASPECT_RATIO).contains(&target_aspect)
+    }
+}
+
+fn sane_weight(weight: f64) -> f64 {
+    if weight.is_finite() && weight > 0.0 {
+        weight
+    } else {
+        1.0
+    }
+}
+
+fn take_split_id(next: &mut u64) -> SplitId {
+    let id = SplitId(*next);
+    *next = next
+        .checked_add(1)
+        .expect("manual-layout split id space exhausted");
+    id
+}
+
+//BOZO: is this reinventing the std lib?
+fn finite_clamp(value: f64, minimum: f64, maximum: f64, fallback: f64) -> f64 {
+    if value.is_finite() {
+        value.clamp(minimum, maximum)
+    } else {
+        fallback
+    }
+}
+
+/// Construct a canonical split, collapsing zero/one-child results and folding
+/// direct same-axis splits into the surrounding weighted run.
+fn make_split(id: SplitId, axis: Axis, items: Vec<WeightedNode>) -> Option<Node> {
+    let mut flattened = Vec::new();
+    for item in items {
+        let parent_weight = sane_weight(item.weight);
+        match item.node {
+            Node::Split(child_split) if child_split.axis == axis => {
+                flattened.extend(child_split.children.into_iter().map(|child| WeightedNode {
+                    node: child.node,
+                    weight: parent_weight * child.weight,
+                }));
+            }
+            node => flattened.push(WeightedNode {
+                node,
+                weight: parent_weight,
+            }),
+        }
+    }
+
+    match flattened.len() {
+        0 => None,
+        1 => Some(flattened.pop().expect("length checked").node),
+        _ => {
+            let total: f64 = flattened.iter().map(|child| child.weight).sum();
+            for child in &mut flattened {
+                child.weight /= total;
+            }
+            Some(Node::Split(Split {
+                id,
+                axis,
+                children: flattened,
+            }))
+        }
+    }
+}
+
+//BOZO: should this be a method on something? What are groups Why do we need to balance them? Or should it at least be documented better?
+fn balanced_group_sizes(item_count: usize, group_count: usize) -> Vec<usize> {
+    debug_assert!(item_count > 0);
+    debug_assert!((1..=item_count).contains(&group_count));
+    let small = item_count / group_count;
+    let large_groups = item_count % group_count;
+    (0..group_count)
+        .map(|index| {
+            // Put larger groups at the trailing edge. For three items this
+            // yields a half-height stack beside a full-height newcomer.
+            small + usize::from(index >= group_count - large_groups)
+        })
+        .collect()
+}
+
+fn build_grouped_nodes(
+    items: &[Node],
+    outer_axis: Axis,
+    group_sizes: &[usize],
+    first_split_id: u64,
+) -> (Node, u64) {
+    let mut next_split_id = first_split_id;
+    let mut allocate = || take_split_id(&mut next_split_id);
+    let mut offset = 0;
+    let mut groups = Vec::with_capacity(group_sizes.len());
+    for &group_size in group_sizes {
+        let members = &items[offset..offset + group_size];
+        offset += group_size;
+        let node = if let [node] = members {
+            node.clone()
+        } else {
+            make_split(
+                allocate(),
+                outer_axis.other(),
+                members
+                    .iter()
+                    .cloned()
+                    .map(|node| WeightedNode { node, weight: 1.0 })
+                    .collect(),
+            )
+            .expect("a non-empty force-packing group creates a node")
+        };
+        groups.push(WeightedNode { node, weight: 1.0 });
+    }
+    debug_assert_eq!(offset, items.len());
+
+    let root = if let [group] = groups.as_slice() {
+        group.node.clone()
+    } else {
+        make_split(allocate(), outer_axis, groups)
+            .expect("non-empty force-packing groups create a root")
+    };
+    (root, next_split_id)
+}
+
+//BOZO: are we reinventing the Rect struct here? Should Rect instead become generic?
+#[derive(Debug, Clone, Copy)]
+struct FRect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+impl FRect {
+    const UNIT: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        w: 1.0,
+        h: 1.0,
+    };
+
+    fn from_rect(rect: Rect) -> Self {
+        Self {
+            x: f64::from(rect.x),
+            y: f64::from(rect.y),
+            w: f64::from(rect.w.max(0)),
+            h: f64::from(rect.h.max(0)),
+        }
+    }
+
+    fn to_rect(self) -> Rect {
+        let x = self.x.round() as i32;
+        let y = self.y.round() as i32;
+        let right = (self.x + self.w).round() as i32;
+        let bottom = (self.y + self.h).round() as i32;
+        Rect::new(x, y, (right - x).max(1), (bottom - y).max(1))
+    }
+
+    fn right(self) -> f64 {
+        self.x + self.w
+    }
+
+    fn bottom(self) -> f64 {
+        self.y + self.h
+    }
+
+    fn axis_start(self, axis: Axis) -> f64 {
+        match axis {
+            Axis::Vertical => self.x,
+            Axis::Horizontal => self.y,
+        }
+    }
+
+    fn axis_size(self, axis: Axis) -> f64 {
+        match axis {
+            Axis::Vertical => self.w,
+            Axis::Horizontal => self.h,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LayoutTree {
+    root: Option<Node>,
+    next_split_id: u64,
+    /// Newest-first windows placed by consecutive force insertions since the
+    /// last manual or non-force tree edit. This is explicit provenance, not a
+    /// geometry heuristic: while it remains valid, later force insertions may
+    /// repack these leaves around the untouched pre-existing tree.
+    untouched_force_windows: Vec<WindowId>,
+}
+
+/// The weighted tree used to enumerate placement scopes and solve their slots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PlacementTreeGeometry(Option<Node>);
+
+impl PlacementTreeGeometry {
+    pub(crate) fn matches(&self, tree: &LayoutTree) -> bool {
+        self.0 == tree.root
+    }
+}
+
+/// Pointer placement engine for one stable layout snapshot.
+///
+/// Plans are materialized lazily per hovered target and edge, because pointer
+/// motion repeatedly queries the same target while dragging. Preview and drop
+/// read the same cached plan.
+#[derive(Debug, Clone)]
+pub(crate) struct TreePlacementSession {
+    tree: LayoutTree,
+    source: WindowId,
+    source_in_tree: bool,
+    layout_rect: Rect,
+    hover_rect: Rect,
+    edge_fraction: f64,
+    minimums: HashMap<WindowId, Size>,
+    bounds: Option<Vec<(WindowId, Rect)>>,
+    plans: HashMap<(WindowId, Option<Side>), Vec<PlacementPlan>>,
+    hitboxes: Option<std::sync::Arc<PlacementHitboxes>>,
+}
+
+impl Default for LayoutTree {
+    fn default() -> Self {
+        Self {
+            root: None,
+            next_split_id: 1,
+            untouched_force_windows: Vec::new(),
+        }
+    }
+}
+
+impl LayoutTree {
+    pub(crate) fn placement_geometry(&self) -> PlacementTreeGeometry {
+        PlacementTreeGeometry(self.root.clone())
+    }
+
+    fn allocate(&mut self) -> SplitId {
+        take_split_id(&mut self.next_split_id)
+    }
+
+    /// Drop force-insertion provenance. Every manual edit does this, as does
+    /// restoring a tree from a layout slot: its "consecutive force insertion"
+    /// era ended when the slot was left, so later insertions must not repack
+    /// those leaves.
+    pub fn clear_insertion_provenance(&mut self) {
+        self.untouched_force_windows.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.root.is_none()
+    }
+
+    pub fn len(&self) -> usize {
+        self.root.as_ref().map_or(0, Node::leaf_count)
+    }
+
+    pub fn leaves(&self) -> Vec<WindowId> {
+        let mut leaves = Vec::with_capacity(self.len());
+        if let Some(root) = &self.root {
+            root.leaves(&mut leaves);
+        }
+        leaves
+    }
+}
+
+#[cfg(test)]
+mod tests;

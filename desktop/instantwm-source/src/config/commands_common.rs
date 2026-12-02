@@ -1,0 +1,58 @@
+//! Common command strings used across keybindings and buttons.
+
+/// instantOS default application paths.
+pub mod defaults {
+    pub const FILEMANAGER: &[&str] = &[".config/instantos/default/filemanager"];
+    pub const LOCKSCREEN: &[&str] = &[".config/instantos/default/lockscreen"];
+    pub const BROWSER: &[&str] = &[".config/instantos/default/browser"];
+    pub const EDITOR: &[&str] = &[".config/instantos/default/editor"];
+    pub const SYSTEMMONITOR: &[&str] = &[".config/instantos/default/systemmonitor"];
+    pub const SETTINGS: &[&str] = &["ins", "settings", "--gui"];
+    pub const KEYHELP: &[&str] = &["ins", "keyhelp", "--gui"];
+}
+
+/// Volume and brightness controls.
+pub mod media {
+    pub const UP_VOL: &[&str] = &["ins", "assist", "volume", "+"];
+    pub const DOWN_VOL: &[&str] = &["ins", "assist", "volume", "-"];
+    pub const MUTE_VOL: &[&str] = &["ins", "assist", "volume", "mute"];
+    pub const MIC_MUTE: &[&str] = &["ins", "assist", "run", "vm"];
+    pub const UP_BRIGHT: &[&str] = &["ins", "assist", "bright", "+"];
+    pub const DOWN_BRIGHT: &[&str] = &["ins", "assist", "bright", "-"];
+}
+
+/// Screenshot utilities.
+pub mod screenshot {
+    pub const AREA: &[&str] = &["ins", "assist", "run", "sp"];
+    pub const FULL: &[&str] = &["ins", "assist", "run", "sm"];
+    pub const CLIPBOARD: &[&str] = &["ins", "assist", "run", "sc"];
+    pub const FULL_CLIPBOARD: &[&str] = &["ins", "assist", "run", "sf"];
+}
+
+/// Rofi window switcher (for iswitch-style window switching).
+pub const ROFI_WINDOW_SWITCH: &[&str] = &[
+    "rofi",
+    "-show",
+    "window",
+    "-kb-row-down",
+    "Alt+Tab,Down",
+    "-kb-row-up",
+    "Alt+Ctrl+Tab,Up",
+    "-kb-accept-entry",
+    "!Alt_L,!Alt+Tab,Return",
+    "-me-select-entry",
+    "",
+    "-me-accept-entry",
+    "MousePrimary",
+    "-theme",
+    "/usr/share/instantdotfiles/rootconfig/rofi/appmenu.rasi",
+];
+
+/// Shortcuts for common instantmenu variants.
+pub mod menu {
+    pub const RUN: &[&str] = &["instantmenu_run"];
+    pub const LAUNCH: &[&str] = &["ins", "launch"];
+    pub const TERMINAL: &[&str] = &["ins", "launch", "--terminal"];
+    pub const CLIP: &[&str] = &["ins", "clip", "--gui"];
+    pub const QUICK: &[&str] = &["quickmenu"];
+}

@@ -1,0 +1,323 @@
+.TH IWM 1 IWM\-VERSION
+.SH NAME
+instantWM \- Window manager for instantOS
+.SH SYNOPSIS
+.B instantwm
+.RB [ \-v ]
+.SH DESCRIPTION
+instantWM is the window manager in use on the Linux Distribution instantOS.  It
+is a hybrid WM meaning it has an equal focus on tiling and floating and can
+freely mix between the two. Tiled windows are arranged in a persistent weighted
+tree which can be edited without selecting a continuously active algorithm. The floating
+functionality is somewhat similar to conventional desktop enviroments but
+brings a couple of own ideas to the table.  instantWM started out as a dwm fork
+and while some parts of the dwm code remain, it has changed drastically and
+does a lot of things different.
+.P
+Each tag view remembers a canonical n-ary split tree. New windows are inserted
+into its least populated branch. Grid, master-stack, bottom-stack, and focused
+window commands rewrite this tree once; subsequent manual edits persist. In
+floating mode windows can be resized and moved freely. Dialog windows are
+always managed floating.
+.P
+Windows are grouped by tags. Each window can be tagged with one or multiple
+tags. Selecting certain tags displays all windows with these tags.
+.P
+Each screen contains a small status bar which displays all available tags, the
+layout, the title of the focused window, and the text read from the root window
+name property, if the screen is focused. A floating window is indicated with an
+empty square and a maximised floating window is indicated with a filled square
+before the windows title.  The selected tags are indicated with a different
+color. The tags of the focused window are indicated with a filled square in the
+top left corner.  The tags which are applied to one or more windows are
+indicated with an empty square in the top left corner.
+.P
+instantWM draws a small border around windows to indicate the focus state.
+.SH OPTIONS
+.TP
+.B \-v
+prints version information to stderr, then exits.
+.SH USAGE
+.SS Status bar
+The status bar displays output from the configured status command.
+See instantwmctl(1) for runtime control.
+.TP
+.B Button1
+click on a tag label to display all windows with that tag, click on the layout
+label toggles between tiled and floating layout.
+.TP
+.B Button3
+click on a tag label adds/removes all windows with that tag to/from the view.
+.TP
+.B Mod1\-Button1
+click on a tag label applies that tag to the focused window.
+.TP
+.B Mod1\-Button3
+click on a tag label adds/removes that tag to/from the focused window.
+.SS Keyboard commands
+.TP
+.B Mod1\-Shift\-Return
+Start
+.BR st(1).
+.TP
+.B Mod1\-p
+Spawn
+.BR instantmenu(1)
+for launching other programs.
+.TP
+.B Mod1\-,
+Focus previous screen, if any. The pointer follows onto that screen unless it is
+already on it.
+.TP
+.B Mod1\-.
+Focus next screen, if any. The pointer follows onto that screen unless it is
+already on it.
+.TP
+.B Mod1\-Shift\-,
+Send focused window to previous screen, if any.
+.TP
+.B Mod1\-Shift\-.
+Send focused window to next screen, if any.
+.TP
+.B Mod1\-b
+Toggles bar on and off.
+.TP
+.B Super\-t
+Rewrites the manual tree as master-stack.
+.TP
+.B Super\-f
+Sets floating layout.
+.TP
+.B Super\-Control\-m
+Toggles maximized presentation. Every tiled window fills the work area and the
+focused tiled window is stacked on top. Toggling back restores the unchanged
+manual tree.
+.TP
+.B Super\-c
+Rewrites the tree as a grid.
+.TP
+.B Super\-Control\-c
+Open settings GUI (ins settings --gui).
+.TP
+.B Super\-Arrow
+Focuses a window across the first structural seam in that direction.
+.TP
+.B Super\-Shift\-Arrow
+Swaps the focused tiled window with its visual neighbour.
+.TP
+.B Super\-Control\-Arrow
+Resizes the focused tiled window's axis run while preserving peer ratios.
+.TP
+.B Super\-[+,-]
+Grows or shrinks the focused window along its most local split.
+.TP
+.B Super\-Control\-[+,-]
+Increases or decreases the tiling gaps. The gap between windows and the outer
+margin move together and clamp at zero, which disables gaps.
+.TP
+.B Super\-m
+Enters keyboard tree placement. Arrow keys or Vim h/j/k/l traverse semantic
+targets. Shift plus a direction swaps the armed window; Control plus a direction
+resizes it. Tab cycles, and Space or Enter applies. Escape or
+any unrelated key cancels. A thick hollow frame previews the final window
+rectangle.
+.TP
+.B Mod1\-space
+Toggles between current and previous layout.
+.TP
+.B Mod1\-Control\-,
+Cycles backwards in layout list.
+.TP
+.B Mod1\-Control\-.
+Cycles forwards in layout list.
+.TP
+.B Mod1\-j
+Focus next window.
+.TP
+.B Mod1\-k
+Focus previous window.
+.TP
+.B Mod1\-i
+Increase number of windows in master area.
+.TP
+.B Mod1\-d
+Decrease number of windows in master area.
+.TP
+.B Mod1\-l
+Increase master area size.
+.TP
+.B Mod1\-h
+Decrease master area size.
+.TP
+.B Mod1\-o
+Select view of the window in focus. The list of tags to be displayed is matched to the window tag list.
+.TP
+.B Mod1\-Return
+Zooms/cycles focused window to/from master area (tiled layouts only).
+.TP
+.B Mod1\-Shift\-c
+Close focused window.
+.TP
+.B Mod1\-Shift\-space
+Toggle focused window between tiled and floating state.
+.TP
+.B Mod1\-Tab
+Toggles to the previously selected tags.
+.TP
+.B Mod1\-Shift\-[1..n]
+Apply nth tag to focused window.
+.TP
+.B Mod1\-Shift\-0
+Apply all tags to focused window.
+.TP
+.B Mod1\-Control\-Shift\-[1..n]
+Add/remove nth tag to/from focused window.
+.TP
+.B Mod1\-[1..n]
+View all windows with nth tag.
+.TP
+.B Mod1\-0
+View all windows with any tag.
+.TP
+.B Mod1\-Control\-[1..n]
+Add/remove all windows with nth tag to/from the view.
+.TP
+.B Mod1\-Shift\-q
+Quit instantWM.
+.SS Mouse commands
+.TP
+.B Super\-Button1
+Move a floating window while dragging. For a tiled window, dropping in another
+window's centre swaps slots and dropping in an edge band reparents it in the
+manual tree. Outer bands select ancestor or aligned-seam scopes. Dropping in
+the dragged window's own edge bands edits only its immediate parent split: it
+swaps one adjacent sibling or locally re-splits that container, while its
+centre remains a no-op. A thick hollow frame previews the tiled window's final
+position while dragging.
+.TP
+.B Mod1\-Button2
+Toggles focused window between floating and tiled state.
+.TP
+.B Mod1\-Button3
+Resize focused window while dragging. Tiled windows will be toggled to the floating state.
+.SH CUSTOMIZATION
+instantWM is customized by creating a custom config.h and (re)compiling the source
+code. This keeps it fast, secure and simple.
+.SH KEYBIND CONFIGURATION
+Bindings are declared in the config file as
+.BR [[keybinds]] ,
+.BR [[desktop_keybinds]]
+and
+.BR [[modes.<name>.keybinds]] .
+Each entry takes a
+.BR modifiers ,
+a
+.BR key ,
+and an
+.BR action :
+
+.nf
+.RS
+[[keybinds]]
+modifiers = ["super", "shift"]
+key = "Return"
+action = { spawn = ["st"] }
+.RE
+.fi
+
+An entry with
+.B action = "none"
+removes the matching default binding instead of adding one.
+
+.SS Modifiers
+Modifiers are named with exactly one spelling each, matched
+case-insensitively. The complete set is:
+
+.TP
+.B shift
+.TQ
+.B control
+.TQ
+.B alt
+.TQ
+.B super
+.TQ
+.B mod2
+.TQ
+.B mod3
+.TQ
+.B mod5
+.TQ
+.B capslock
+
+.B super
+is the primary modifier, mapped to the X11
+.B Mod4
+position.
+.B mod2
+.BR mod3 " and " mod5
+are named by position because their meaning is not fixed: they are commonly Num
+Lock, level-3 select and AltGr respectively, but a system may map them
+differently or leave them unbound. Use them if you need to bind a modifier your
+layout puts outside the ordinary range.
+
+There are no aliases. Spellings such as
+.BR mod ", " mod4 ", " modkey ", " mod1 " or " ctrl
+are rejected, so a config can be read back in the form
+.B instantwmctl keybinds
+prints. Use
+.BR super ", " alt " and " control
+for the modifiers whose meaning is fixed everywhere.
+
+.SS Keys
+The
+.B key
+field takes any XKB keysym name, matched case-insensitively
+.RB ( Return ,
+.BR Escape ,
+.BR bracketleft ,
+.BR XF86AudioMute ),
+or a single character for punctuation keys
+.RB ( \- ", " / ", " + ).
+The key is named by the symbol it produces after the keyboard layout is
+applied, not by its position on the keyboard, so a binding written against
+.B a
+follows the letter wherever the layout puts it.
+
+There are no key aliases either. Write
+.B Return
+rather than
+.BR enter ,
+and
+.B Prior
+or
+.B page_up
+rather than
+.BR pageup .
+.B KP_Enter
+is a distinct key from
+.BR Return .
+.PP
+Run
+.B instantwmctl keybinds
+to list the active bindings. Its output uses the same spellings the config
+accepts, so any row can be copied back into a config file.
+.SH SEE ALSO
+.BR instantmenu (1),
+.BR st (1)
+.SH ISSUES
+Java applications which use the XToolkit/XAWT backend may draw grey windows
+only. The XToolkit/XAWT backend breaks ICCCM-compliance in recent JDK 1.5 and early
+JDK 1.6 versions, because it assumes a reparenting window manager. Possible workarounds
+are using JDK 1.4 (which doesn't contain the XToolkit/XAWT backend) or setting the
+environment variable
+.BR AWT_TOOLKIT=MToolkit
+(to use the older Motif backend instead) or running
+.B xprop -root -f _NET_WM_NAME 32a -set _NET_WM_NAME LG3D
+or
+.B wmname LG3D
+(to pretend that a non-reparenting window manager is running that the
+XToolkit/XAWT backend can recognize) or when using OpenJDK setting the environment variable
+.BR _JAVA_AWT_WM_NONREPARENTING=1 .
+.SH BUGS
+Report bugs at https://github.com/instantOS/instantWM or at any of the places listed on https://instantos.io/support
