@@ -1,12 +1,12 @@
 # Build and validate
 
-On Fedora 45 x86_64, run the entry point as a regular user with sudo access. A first build needs access to Fedora mirrors, the instantOS helper release archives and the registry and Git sources pinned by the InstantWM and Nocturne Cargo lockfiles.
+On Fedora 45 x86_64, run the entry point as a regular user with sudo access. A first build needs access to Fedora mirrors, the instantOS helper release archives and the sources pinned by the Nocturne Cargo lockfile. The ISO builder verifies the SHA-256 checksum of the prebuilt InstantWM RPM in `packages/prebuilt/` and uses it for both the live desktop and the installer payload.
 
 ```bash
 ./builder/build.sh
 ```
 
-Host packages used by the compose include dnf5, fedora-repos, fedora-gpg-keys, rpm-build, redhat-rpm-config, curl, bubblewrap, util-linux, erofs-utils, grub2-tools-extra, grub2-efi-x64-modules, mtools, xorriso, gcc-c++, CMake, qt6-qtdeclarative-devel, qt6-qtbase-devel, ninja-build, cargo, rust and gtk3-devel. For InstantWM, install the `BuildRequires` listed in `packages/instantwm.spec`. Validation uses qemu-system-x86, edk2-ovmf, qemu-ui-egl-headless, qemu-device-display-virtio-gpu-gl, python3-pexpect and python3-pillow. The host needs sufficient free space for the downloaded RPMs, the unpacked root, and the completed ISO.
+Host packages used by the compose include dnf5, fedora-repos, fedora-gpg-keys, rpm-build, redhat-rpm-config, curl, bubblewrap, util-linux, erofs-utils, grub2-tools-extra, grub2-efi-x64-modules, mtools, xorriso, gcc-c++, CMake, qt6-qtdeclarative-devel, qt6-qtbase-devel, ninja-build, cargo, rust and gtk3-devel. Validation uses qemu-system-x86, edk2-ovmf, qemu-ui-egl-headless, qemu-device-display-virtio-gpu-gl, python3-pexpect and python3-pillow. The host needs sufficient free space for the downloaded RPMs, the unpacked root, and the completed ISO.
 
 The builder verifies its inputs and runs the RPM build as the invoking user. DNF installs the Fedora packages with signature checking inside an offline bubblewrap namespace. Its only writable host mount is the newly allocated compose directory. The namespace receives a synthetic /dev, private /proc, and an empty /sys. It has no host EFI variables, physical block devices or systemd sockets. The image-building phase uses regular files for the live root, FAT boot image and ISO. Namespace mounts expire when the process exits. Cleanup checks the specific work mount for nested mounts.
 
@@ -34,3 +34,11 @@ python3 builder/lock-fedora.py > builder/config/fedora45.sha256.new && mv builde
 Regenerate the installed-system lock separately with `python3 builder/lock-fedora.py --installed > builder/config/target.sha256`.
 
 For an instantOS helper update, compare its release notes, source tag and CLI flags. Update the RPM spec and the checksums from the upstream GitHub release metadata. The build verifies cached files on every run.
+
+To update InstantWM, refresh the tracked source snapshot and its RPM spec, including the release and source revision. Install the spec's `BuildRequires` and run the standalone package build.
+
+```bash
+CARGO_BUILD_JOBS=2 ./builder/package-desktop.sh --rebuild-instantwm
+```
+
+Verify the rebuilt binary RPM in `builder/cache/rpmbuild/RPMS/x86_64/`. Replace the previous InstantWM RPM in `packages/prebuilt/` and regenerate `instantwm.sha256` in that directory with `sha256sum`. Commit the updated source, spec, RPM and checksum together.

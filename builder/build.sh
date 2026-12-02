@@ -15,6 +15,15 @@ start=$SECONDS
 for tool in bwrap dnf5 rpmkeys rpmbuild curl mkfs.erofs grub2-mkstandalone mformat xorriso; do
     command -v "$tool" >/dev/null || { echo "Missing $tool"; exit 1; }
 done
+prebuilt=$project/packages/prebuilt
+instantwm_rpm=$(rpmspec -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm\n' "$project/packages/instantwm.spec")
+read -r instantwm_sha256 locked_rpm < "$prebuilt/instantwm.sha256"
+if [[ $locked_rpm != "$instantwm_rpm" ]]; then
+    echo "Update packages/prebuilt with $instantwm_rpm and its checksum before composing." >&2
+    exit 1
+fi
+(cd "$prebuilt" && printf '%s  %s\n' "$instantwm_sha256" "$instantwm_rpm" | sha256sum --strict -c -)
+echo "Using prebuilt $instantwm_rpm"
 lock=$builder/config/fedora45.sha256
 if ! (cd cache/fedora45 && sha256sum --quiet -c "$lock"); then
     ./fetch-fedora.sh
@@ -54,9 +63,10 @@ rpmspec -q --qf '/desktop-rpms/%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm\n' \
     "$project/packages/instantos.spec" > "$work/local-rpms.txt"
 rpmspec -q --qf '/desktop-rpms/%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm\n' "$project/packages/silen-installer.spec" >> "$work/local-rpms.txt"
 rpmspec -q --qf '/desktop-rpms/%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm\n' "$project/packages/nocturne-launcher.spec" >> "$work/local-rpms.txt"
-rpmspec -q --qf '/desktop-rpms/%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm\n' "$project/packages/instantwm.spec" >> "$work/local-rpms.txt"
+printf '/prebuilt-rpms/%s\n' "$instantwm_rpm" >> "$work/local-rpms.txt"
 inputs=(--ro-bind "$work/inputs" /src
     --ro-bind "$builder/cache/fedora45" /fedora
+    --ro-bind "$prebuilt" /prebuilt-rpms
     --ro-bind "$builder/cache/rpmbuild/RPMS/x86_64" /desktop-rpms)
 "${box[@]}" "${inputs[@]}" --dev /work/root/dev --proc /work/root/proc \
     --tmpfs /work/root/run /bin/bash /src/builder/compose.sh install
