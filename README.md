@@ -2,16 +2,17 @@
 
 **Reliable by default. Powerful when you want it.**
 
-( Older Screenshot will update soon )
 <p align="center">
-  <img src="docs/images/silen-desktop.png" alt="The Silen Linux live desktop running InstantWM on Wayland" width="900">
+  <img src="docs/screenshots/beyond-light/instantwm-desktop.png" alt="The Beyond Light live desktop with the Silen wallpaper and InstantWM top bar" width="900">
 </p>
 
-Silen Linux is a lightweight x86_64 UEFI live system built from Fedora Linux 45
-RPMs. It boots into native InstantWM Wayland through SDDM and opens the Silen
-installer automatically. The desktop stays deliberately small: a tiling window
-manager, a terminal, a browser, a file manager, and the normal Fedora tooling
-underneath.
+[Download First Light](https://github.com/SilenLinux/SilenLinux/releases/tag/v1.0) ·
+[Official website](https://silenlinux.org) ·
+[Beyond Light desktop screenshots](docs/screenshots/beyond-light/README.md)
+
+Silen Linux is a lightweight Fedora-based Linux distribution for x86_64 UEFI
+systems. The live ISO opens the native Qt installer in an InstantWM Wayland
+session with Nocturne Launcher, Foot, Thunar, and Firefox.
 
 The live session is temporary. Changes made while running from the ISO last
 until shutdown. A UEFI system with Secure Boot disabled is required. Installed
@@ -19,24 +20,29 @@ systems use Silen `/etc/os-release` and `/usr/lib/os-release` branding, support
 English, German and French locales, and use systemd-resolved with public DNS
 fallbacks.
 
+## Beyond Light preview
+
+The screenshots show a test build of Silen Linux 1.5 Beyond Light. The 1.5
+installer offers InstantWM, COSMIC, and Sway, detects graphics hardware, and
+shows compatible driver choices. New installations include Silen Welcome
+and Make, GCC, G++, CMake, and Ninja. First Light remains the public download.
+
 ## At a glance
 
 | Component | Details |
 | --- | --- |
 | Base | Fedora Linux 45, x86_64 |
-| Desktop | InstantWM 0.9.0 |
-| Login | SDDM |
-| Boot | UEFI, GRUB|
+| Desktop | InstantWM on the live ISO. Beyond Light offers InstantWM, COSMIC, and Sway when installing |
+| Login | SDDM for InstantWM and Sway. COSMIC Greeter for COSMIC |
+| Boot | UEFI and GRUB |
 | Packages | RPM and DNF5 |
 | Live account | `silen` / `silen`, with `sudo` access |
 | Installer | Silen Qt installer using Fedora 45 package repositories |
 | Persistence | None; live changes are discarded at shutdown |
 
-The live image checks the Fedora 45 repository asynchronously, supports both
-Wi-Fi and Ethernet, and walks through localization (including a searchable
-timezone picker), account creation, and disk selection. Installation erases
-the entire disk named in the final confirmation, including existing operating
-systems and their partitions.
+The installer checks whether the Fedora repository is reachable over Wi-Fi or
+Ethernet. Installation erases the entire disk named in the final confirmation,
+including existing operating systems and their partitions.
 
 ## Basic InstantWM navigation
 
@@ -76,18 +82,9 @@ that file to `~/.config/instantwm/config.toml`.
 | Restart the installer | Close it and run `silen-installer` |
 | Open another terminal | `Super+Return` |
 
-The installer starts on Welcome. Connect to the network first, then continue
-through localization, the user account, the destination disk, and the summary.
-Welcome shows whether the installation repository is reachable. It rechecks
-automatically, and **Check again** runs an immediate check. Ethernet
-connections are detected without any setup.
-
-## Release
-
-[Silen Linux 1.0 — First Light](https://github.com/SilenLinux/SilenLinux/releases/tag/v1.0)
-is the current live image. It requires x86_64 UEFI with Secure Boot off. Changes
-made during the live session are discarded at shutdown.
-
+The installer opens on Welcome. Use **Network Setup** if you need to connect.
+The Beyond Light installer lets you review your choices offline and requires a
+working connection to start installation.
 
 See [building](docs/building.md), [architecture](docs/architecture.md), and
 [package selection](docs/packages.md).
