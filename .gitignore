@@ -4,6 +4,7 @@
 *.tmp
 *~
 .DS_Store
+
 *[Hh][Aa][Nn][Dd][Oo][Ff][Ff]*.md
 [Ss][Tt][Aa][Tt][Uu][Ss].md
 [Cc][Oo][Dd][Ee][Xx]_*.md

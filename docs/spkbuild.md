@@ -1,10 +1,9 @@
 # SPKBUILD (draft)
 
 The full draft and examples are in the packages repo (`docs/SPKBUILD.md`).
-This is the short version. `spk build` is planned as a standalone contributor
-command. It will run SPKBUILD in rootless Podman with a digest-pinned
-independent Silen build image. The development container remains a tool for
-bootstrapping Silen and testing its code.
+Run `spk build` next to the recipe with rootless Podman and set
+`SPK_BUILD_IMAGE` to the verified digest of an independent Silen build
+image. The official build image is pending.
 
 SPKBUILD recipes are Bash files with package metadata and two functions,
 `build()` and `package()`:

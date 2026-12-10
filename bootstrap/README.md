@@ -1,20 +1,22 @@
-# bootstrap
+# Bootstrap
 
-This builds the base system from scratch: toolchain, glibc, systemd and the
-first rootfs.
+The bootstrap builds a merged `/usr` root filesystem from upstream sources.
+Its cross tools run inside the rootless development container.
 
-Skeleton only. `bootstrap.sh` logs its tools and exits with a pending error.
-It doesn't create a rootfs.
+```bash
+./build.sh bootstrap cross-binutils
+./build.sh bootstrap cross-gcc
+./build.sh bootstrap cross-glibc
+./build.sh bootstrap cross-userland
+./build.sh bootstrap cross-systemd
+./build.sh bootstrap
+```
 
-## Bootstrap plan
+The cross tools target `x86_64-silen-linux-gnu`. The glibc stage uses the API
+headers from a verified kernel header package. Build the kernel first before
+starting the glibc stage.
 
-1. Pin every source and toolchain component.
-2. Build a stage-0 toolchain, then a stage-1 toolchain against the new sysroot.
-3. Build glibc and a matching systemd with `/usr` merged from the start.
-4. Add Linux headers, util-linux, kmod, dracut, GRUB, NetworkManager,
-   PipeWire/WirePlumber tools and SPK.
-5. Check the file list, loader, systemd units and foreign packages before the
-   ISO stage.
-
-No Fedora or other distro packages go into the installed system. The dev
-container isn't a runtime base.
+The toolchain and sysroot go in `out/work/bootstrap/`. The default bootstrap
+also builds util-linux, systemd, libxcrypt and Shadow and assembles the
+independent filesystem in `out/rootfs/`. It stages locked accounts.
+The live image still needs its matching dracut initramfs.

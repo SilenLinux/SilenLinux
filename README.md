@@ -1,82 +1,22 @@
 # Silen Linux
 
-Silen is an independent Linux distribution. It's a rolling release for x86_64
-UEFI systems.
+Silen is an independent rolling release Linux distro focused on simplicity.
+It targets x86_64 PCs with UEFI.
 
-SPK can install binary packages into disposable roots. The distribution build
-stages are still pending.
-
-## Target
-
-- glibc, systemd, Bash and a merged `/usr`
-- latest stable Linux kernel, GRUB and dracut
-- ext4 as the default filesystem
-- NetworkManager, PipeWire and WirePlumber
-- Wayland and Mesa
-- COSMIC desktop
-- graphical Qt6 installer
-- native Go package manager called SPK
-- binary packages with dependency resolution and contributor builds via SPKBUILD
-- one rolling package repository
-
-No Fedora or other distro binaries go into the installed system.
-
-## Repos
-
-SilenLinux is the build repo: bootstrap, kernel, installer, ISO, branding and
-docs. SPK is the package manager. The packages repo holds recipes.
-
-- <https://github.com/SilenLinux/SilenLinux>
-- <https://github.com/SilenLinux/spk>
-- <https://github.com/SilenLinux/packages>
-- <https://github.com/SilenLinux/silen_fedora> (private 1.x backup)
-
-## Layout
-
-```text
-SilenLinux/
-├── bootstrap/
-├── kernel/
-├── installer/
-├── iso/
-├── config/
-├── docs/
-├── out/          generated files
-└── build.sh
-```
-
-The SPK and packages repos sit next to this one in the workspace.
-
-## Build
+From a checkout of the independent development branch, run:
 
 ```bash
-./build.sh bootstrap
-./build.sh kernel
-./build.sh packages
-./build.sh installer
-./build.sh iso
-./build.sh all
-./build.sh clean
 ./build.sh help
+./build.sh spk
 ```
 
-The build stages aren't written yet. Only help, clean, the kernel argument
-parser and the installer tool check work. Everything else exits with a pending
-error. Generated files go to `out/`, and nothing outside it is cleaned.
+The build controller fetches the pinned SPK source if needed.
 
-The Podman container in `config/container` has the compilers and tools. It's
-only for development, not the Silen runtime. See
-[docs/development-environment.md](docs/development-environment.md).
+See the [development setup](docs/development-environment.md) for Go and the
+rootless Podman image. Build the kernel with `./build.sh kernel` or compile
+SPK with `./build.sh spk`. Build output goes in `out/`.
 
-## Docs
-
-- [Architecture](docs/architecture.md)
-- [Build](docs/build.md)
-- [Development environment](docs/development-environment.md)
-- [Rolling release](docs/rolling-release.md)
-- [Milestones](docs/milestones.md)
-- [SPK format](docs/spk-format.md)
-- [SPKBUILD](docs/spkbuild.md)
-
-The old Fedora 1.x code lives in the private backup and in the existing history.
-Only the Fastfetch config and ASCII art were reused.
+The independent base builds from source. The diagnostic ISO boots in QEMU
+with OVMF. The release ISO is still in development.
+For packages, see the [recipe repo](https://github.com/SilenLinux/packages).
+For build details, see [docs/build.md](docs/build.md).

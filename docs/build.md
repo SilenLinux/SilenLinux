@@ -1,55 +1,31 @@
 # Build
 
-`build.sh` is a dispatcher. It sets up `out/`, writes a log, checks a few tools
-and runs the stage script. Stages that aren't written yet exit with a pending
-error.
-
-## Commands
+Use the [development setup](development-environment.md) for rootless Podman.
+Build products, logs and source caches go under `out/`.
 
 ```bash
-./build.sh bootstrap
-./build.sh kernel [args]
-./build.sh packages
-./build.sh installer
-./build.sh iso
-./build.sh all
-./build.sh clean
-./build.sh help
+./build.sh spk
+./build.sh kernel
+./build.sh bootstrap cross-binutils
+./build.sh iso smoke
 ```
 
-The build stages aren't written yet. Only help, clean, the kernel argument
-parser and the installer tool check work.
+`spk` compiles the pinned submodule and initializes it if needed. Set `GO`
+to a Go executable or use the Go toolchain in the development image.
 
-- `bootstrap` runs `bootstrap/bootstrap.sh`
-- `kernel` runs `kernel/silen-kbuild` and defaults to the latest stable kernel
-- `packages` needs a working `spk build`, which doesn't exist yet
-- `installer` runs `installer/build-installer.sh`
-- `iso` runs `iso/build-iso.sh`
-- `all` runs the stages in order and stops at the first failure
-- `clean` removes only the generated dirs under `out/`
+`kernel` builds the latest stable kernel and its headers from verified upstream
+sources. Use `--version VERSION` for another stable release. Set `JOBS` for
+parallel jobs and `SILEN_KEEP_WORK=1` to keep successful kernel work directories.
 
-## Output
+`bootstrap` builds the cross toolchain and assembles the independent
+systemd root in `out/rootfs/`. See [the bootstrap notes](../bootstrap/README.md).
 
-```text
-out/work/       scratch builds and kernel work
-out/rootfs/     base rootfs
-out/packages/   .spk files and repository index
-out/installer/  installer build files
-out/iso/        images and manifests
-out/logs/       logs
-```
+`packages` needs the sibling packages repo and a verified independent
+`SPK_BUILD_IMAGE` digest. The official build image is pending.
 
-Don't commit anything under `out/`.
+`iso smoke` builds and runs a diagnostic kernel ISO in QEMU with OVMF.
+The live ISO also needs the independent root filesystem and its matching dracut
+initramfs. See [the ISO notes](../iso/README.md).
 
-## Safety
-
-Logs go to `out/logs`. Missing required tools stop the build. Missing optional
-tools print a warning with a container hint.
-
-No stage reports success unless it did the work. `clean` resolves paths first
-and refuses anything outside `out/`. `silen-kbuild clean` only removes
-`out/work/kernel`.
-
-The container setup is in
-[development-environment.md](development-environment.md). Don't use the
-container distro as the Silen runtime.
+`all` runs kernel, bootstrap, packages and ISO in order. `clean` removes
+generated files under `out/`.

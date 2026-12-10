@@ -1,192 +1,154 @@
 #!/usr/bin/env bash
-# Kernel build entry point. The real build steps are still placeholders.
-
 set -euo pipefail
 
-readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-readonly PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
-readonly OUT_DIR="$PROJECT_ROOT/out"
-readonly KERNEL_WORK="$OUT_DIR/work/kernel"
-readonly LOG_DIR="$OUT_DIR/logs"
+project="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+out="$project/out"
+work="$out/work/kernel"
+image="${SILEN_DEV_IMAGE:-localhost/silen-dev:trixie}"
+jobs="${JOBS:-$(nproc)}"
 
-LOG_FILE=""
-CHANNEL=""
-KERNEL_VERSION=""
+die() { printf 'silen-kbuild: %s\n' "$*" >&2; exit 1; }
 
-usage() {
-    cat <<EOF
-silen-kbuild: Silen Linux kernel builder (foundation skeleton)
+case "${1:-latest}" in
+    help|-h|--help)
+        printf '%s\n' 'Usage: silen-kbuild [latest | --version VERSION | clean]'
+        exit
+        ;;
+    latest|clean) (($# <= 1)) || die "unexpected argument" ;;
+    --version) (($# == 2)) || die "--version requires VERSION" ;;
+    *) die "unknown command $1" ;;
+esac
+[[ "$(realpath -m -- "$work")" == "$project/out/work/kernel" ]] || die "unsafe work path"
+mkdir -p "$out/work"
+exec 9>"$out/work/kernel.lock"
+flock 9
+if [[ "${1:-}" == clean ]]; then
+    rm -rf -- "$work"
+    exit
+fi
+[[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer"
+for dir in "$work/sources" "$out/logs" "$out/packages"; do
+    [[ "$(realpath -m -- "$dir")" == "$dir" ]] || die "unsafe directory $dir"
+    mkdir -p -- "$dir"
+done
+log="$(mktemp "$out/logs/kernel-XXXXXXXX.log")"
+printf 'Kernel build log: %s\n' "$log"
+exec > >(tee -a "$log") 2>&1
 
-Usage:
-  silen-kbuild
-  silen-kbuild latest
-  silen-kbuild --version VERSION
-  silen-kbuild clean
-  silen-kbuild help
-
-The default command and latest both select the latest stable kernel. Release
-candidates are not selected automatically.
-
-The build commands are placeholders and exit with "implementation pending".
-They never create a fake kernel or kernel package.
-
-Workspace:
-  $KERNEL_WORK
-EOF
+download() {
+    local url="$1" dest="$2"
+    [[ -f "$dest" ]] && return 0
+    curl -fLSs --proto '=https' --proto-redir '=https' --connect-timeout 30 --max-time 1800 --retry 2 -o "$dest.part" "$url"
+    mv -T -- "$dest.part" "$dest"
 }
 
-log() {
-    local line
-    line="[$(date -u +%Y-%m-%dT%H:%M:%SZ)] silen-kbuild: $*"
-    printf '%s\n' "$line"
-    if [[ -n "$LOG_FILE" ]]; then
-        printf '%s\n' "$line" >>"$LOG_FILE"
+if [[ "${1:-latest}" == latest ]]; then
+    version="$(curl -fLSs --proto '=https' --proto-redir '=https' https://www.kernel.org/releases.json |
+        python3 -c '
+import json, re, sys
+versions = (r["version"] for r in json.load(sys.stdin)["releases"]
+            if r["moniker"] in ("mainline", "stable") and not r["iseol"])
+print(max((v for v in versions if re.fullmatch(r"[1-9][0-9]*\.[0-9]+(\.[0-9]+)?", v)),
+          key=lambda v: tuple(map(int, v.split(".")))))
+')"
+else
+    version="$2"
+fi
+[[ "$version" =~ ^[1-9][0-9]*\.[0-9]+(\.[0-9]+)?$ ]] || die "invalid stable version $version"
+printf 'Building Linux %s\n' "$version"
+archive="linux-$version.tar"
+url="https://cdn.kernel.org/pub/linux/kernel/v${version%%.*}.x"
+download "$url/$archive.xz" "$work/sources/$archive.xz"
+download "$url/$archive.sign" "$work/sources/$archive.sign"
+
+build="$(mktemp -d "$work/build-$version-XXXXXXXX")"
+trap 'printf "Kernel build files: %s\n" "$build"' ERR
+mkdir -m 700 "$build/gnupg"
+gpg=(gpg --no-options --homedir "$build/gnupg" --batch)
+keys=(647F28654894E3BD457199BE38DBBDC86092693E E27E5D8A3403A2EF66873BBCDEA66FF797772CDC)
+signer="$("${gpg[@]}" --list-packets "$work/sources/$archive.sign" |
+    sed -n 's/.*issuer fpr v4 \([0-9A-F]\{40\}\)).*/\1/p' | head -n1)"
+case "$signer" in
+    "${keys[0]}"|"${keys[1]}") ;;
+    *) die "unknown kernel release signer: $signer" ;;
+esac
+download "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$signer" "$work/sources/key-$signer.asc"
+"${gpg[@]}" --import "$work/sources/key-$signer.asc"
+"${gpg[@]}" --export "$signer" > "$build/gnupg/trusted.gpg"
+xz -dc -- "$work/sources/$archive.xz" > "$build/$archive"
+gpgv --homedir "$build/gnupg" --keyring trusted.gpg --status-fd 1 \
+    "$work/sources/$archive.sign" "$build/$archive" |
+    awk -v expected="$signer" '$2 == "VALIDSIG" && $NF == expected {valid=1} END {exit !valid}'
+
+cp -- "$project/kernel/config" "$build/config"
+"$project/build.sh" spk
+[[ "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || die "rootless Podman is required"
+podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
+    --userns=keep-id --user "$(id -u):$(id -g)" -v "$build:/build:Z" -w /build \
+    "$image" bash -s -- "$version" "$jobs" <<'BUILD'
+set -euo pipefail
+version="$1"
+jobs="$2"
+tar -xf "linux-$version.tar"
+rm -- "linux-$version.tar"
+cd "linux-$version"
+
+make KCONFIG_ALLCONFIG=/build/config allnoconfig
+for symbol in EFI EFI_STUB FILE_LOCKING BLK_DEV_INITRD DEVTMPFS SERIAL_8250_CONSOLE VIRTIO_BLK VIRTIO_NET SCSI_VIRTIO SQUASHFS_ZSTD OVERLAY_FS EXT4_FS; do
+    if ! grep -Fxq "CONFIG_$symbol=y" .config; then
+        printf 'Missing required kernel config %s\n' "$symbol" >&2
+        exit 1
     fi
-}
+done
+make -j"$jobs" bzImage modules
+release="$(make -s kernelrelease)"
+install -Dm644 arch/x86/boot/bzImage "/build/linux/root/boot/vmlinuz-$release"
+install -Dm644 .config "/build/linux/root/boot/config-$release"
+make INSTALL_MOD_PATH=/build/linux/root INSTALL_MOD_STRIP=1 modules_install
+if [[ -d /build/linux/root/lib/modules && ! -L /build/linux/root/lib ]]; then
+    mkdir -p /build/linux/root/usr/lib
+    mv /build/linux/root/lib/modules /build/linux/root/usr/lib/
+    rmdir /build/linux/root/lib
+fi
+modules="/build/linux/root/usr/lib/modules/$release"
+[[ -d "$modules" ]]
+rm -f -- "$modules/build" "$modules/source"
+ln -s "../../../src/linux-$release" "$modules/build"
 
-die() {
-    log "ERROR: $*"
-    exit 1
-}
+headers="/build/linux-headers/root/usr/src/linux-$release"
+make INSTALL_HDR_PATH=/build/linux-headers/root/usr headers_install
+mkdir -p "$headers"
+if [[ -f scripts/package/install-extmod-build ]]; then
+    srctree=. SRCARCH=x86 CC=gcc HOSTCC=gcc sh scripts/package/install-extmod-build "$headers"
+else
+    cp -a arch include scripts tools Kbuild Makefile Module.symvers .config "$headers/"
+    find "$headers" -type f \( -name '*.o' -o -name '*.cmd' \) -delete
+fi
+printf '%s\n' "$release" > /build/release
 
-init_logging() {
-    mkdir -p "$LOG_DIR"
-    LOG_FILE="$LOG_DIR/kernel-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
-    : >"$LOG_FILE"
-}
+for name in linux linux-headers; do
+    cd "/build/$name"
+    depends='[]'
+    if [[ "$name" == linux-headers ]]; then depends='["linux"]'; fi
+    cat > metadata.toml <<META
+name = "$name"
+version = "$version"
+release = 1
+architecture = "x86_64"
+description = "$name for Silen Linux"
+license = "GPL-2.0-only"
+upstream_url = "https://www.kernel.org/"
+depends = $depends
+META
+done
+BUILD
 
-init_workspace() {
-    mkdir -p \
-        "$KERNEL_WORK/sources" \
-        "$KERNEL_WORK/build" \
-        "$KERNEL_WORK/staging" \
-        "$KERNEL_WORK/packages" \
-        "$KERNEL_WORK/headers" \
-        "$KERNEL_WORK/metadata"
-    log "workspace ready: $KERNEL_WORK"
-}
-
-report_tools() {
-    local cmd
-    local missing=()
-    for cmd in make gcc bison flex bc perl cpio tar xz zstd curl openssl; do
-        if ! command -v "$cmd" >/dev/null 2>&1; then
-            missing+=("$cmd")
-        fi
-    done
-    if ((${#missing[@]} > 0)); then
-        log "warning: missing kernel tool(s): ${missing[*]}"
-        log "hint: use the container in config/container/Containerfile"
-    else
-        log "dependency check: kernel tools available"
-    fi
-}
-
-validate_version() {
-    local version="$1"
-    [[ -n "$version" ]] || die "--version requires a non-empty value"
-    [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-[A-Za-z0-9.]+)?$ ]] \
-        || die "invalid kernel version: $version"
-}
-
-clean_workspace() {
-    local real_out real_work
-    real_out="$(realpath -m -- "$OUT_DIR")"
-    real_work="$(realpath -m -- "$KERNEL_WORK")"
-
-    [[ "$real_out" == "$PROJECT_ROOT/out" ]] \
-        || die "refusing to clean unexpected output path: $real_out"
-    [[ "$real_work" == "$real_out/work/kernel" ]] \
-        || die "refusing to clean unexpected kernel workspace: $real_work"
-
-    log "removing kernel workspace: $real_work"
-    rm -rf -- "$real_work"
-    log "kernel workspace clean"
-}
-
-discover_kernel_version() {
-    die "kernel version discovery is not implemented (integration point)"
-}
-
-download_source() {
-    die "kernel source download is not implemented (integration point)"
-}
-
-verify_source_signature() {
-    die "kernel source signature verification is not implemented (integration point)"
-}
-
-configure_kernel() {
-    die "kernel configuration is not implemented (integration point)"
-}
-
-compile_kernel() {
-    die "kernel compilation is not implemented (integration point)"
-}
-
-stage_modules() {
-    die "kernel module staging is not implemented (integration point)"
-}
-
-prepare_headers() {
-    die "kernel header preparation is not implemented (integration point)"
-}
-
-package_spk() {
-    die "kernel SPK packaging is not implemented (integration point)"
-}
-
-validate_build() {
-    die "kernel build validation is not implemented (integration point)"
-}
-
-run_build() {
-    if [[ "$CHANNEL" == "latest" ]]; then
-        log "selection: latest stable kernel (release candidates excluded)"
-    else
-        log "selection: explicit kernel version $KERNEL_VERSION"
-    fi
-    init_workspace
-    report_tools
-    log "integration points: discover_kernel_version, download_source,"
-    log "  verify_source_signature, configure_kernel, compile_kernel,"
-    log "  stage_modules, prepare_headers, package_spk, validate_build"
-    die "kernel build implementation pending: no package was produced"
-}
-
-main() {
-    init_logging
-
-    if (($# == 0)); then
-        set -- latest
-    fi
-
-    local command="$1"
-    shift
-
-    case "$command" in
-        latest)
-            CHANNEL="latest"
-            run_build
-            ;;
-        --version)
-            (($# >= 1)) || die "--version requires VERSION"
-            KERNEL_VERSION="$1"
-            validate_version "$KERNEL_VERSION"
-            CHANNEL="explicit"
-            run_build
-            ;;
-        clean)
-            clean_workspace
-            ;;
-        help|-h|--help)
-            usage
-            ;;
-        *)
-            usage >&2
-            die "unknown command: $command"
-            ;;
-    esac
-}
-
-main "$@"
+for name in linux linux-headers; do
+    (cd -- "$build"; "$out/work/spk" pack "$name/metadata.toml" "$name/root")
+    "$out/work/spk" verify "$build/$name-$version-1-x86_64.spk"
+done
+for name in linux linux-headers; do
+    mv -T -- "$build/$name-$version-1-x86_64.spk" "$out/packages/$name-$version-1-x86_64.spk"
+done
+if [[ "${SILEN_KEEP_WORK:-0}" == 0 ]]; then rm -rf -- "$build"; fi
+printf 'Packages saved in %s\n' "$out/packages"

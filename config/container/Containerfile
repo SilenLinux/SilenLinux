@@ -15,8 +15,8 @@ RUN apt-get update \
       bash build-essential gcc g++ gdb clang lld llvm \
       make cmake meson ninja-build pkg-config \
       autoconf automake libtool gettext \
-      git curl wget ca-certificates \
-      python3 python3-pip python3-venv \
+      git curl wget ca-certificates gawk \
+      python3 python3-pip python3-venv python3-jinja2 gperf \
       perl flex bison bc rsync cpio kmod file patch diffutils \
       unzip xz-utils zstd gzip tar \
       libssl-dev libelf-dev dwarves \
