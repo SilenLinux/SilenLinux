@@ -4,8 +4,9 @@ The dev environment is a Podman container built from
 `config/container/Containerfile`. It has C/C++, Rust, Go, Bash, CMake, Meson,
 Ninja, Git, kernel tools, Qt6 development files and some ISO/QEMU tools.
 
-This container is only for building. Its Debian packages must never become part
-of Silen.
+This is a development container. Its Debian packages must never become part
+of Silen. The planned official package build image will be built from the
+independent Silen root filesystem.
 
 ## Status
 
@@ -48,9 +49,12 @@ directory. On SELinux systems you can also mount only the repos with `:z` or
 
 ```bash
 cd SilenLinux && ./build.sh help
-cd spk && mkdir -p out && go build -o out/spk . && go vet ./...
+cd ../spk && mkdir -p out && CGO_ENABLED=0 go build -o out/spk . && go test ./...
 pkg-config --modversion Qt6Core
 ```
+
+SPK needs Go 1.25 or newer. The existing image can use Go's automatic toolchain
+download if enabled and online, or an explicitly supplied newer toolchain.
 
 The image has GCC/G++ 14.2, Rust 1.85, Go 1.24.4, Qt 6.8.2, CMake 3.31,
 Meson 1.7, Ninja 1.12, Git 2.47, bison, flex, bc, cpio, zstd and pahole.

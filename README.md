@@ -3,8 +3,8 @@
 Silen is an independent Linux distribution. It's a rolling release for x86_64
 UEFI systems.
 
-It's early. Nothing boots yet. The build stages are stubs and fail with a
-pending error. See [STATUS.md](STATUS.md).
+SPK can install binary packages into disposable roots. The distribution build
+stages are still pending. See [STATUS.md](STATUS.md).
 
 ## Target
 
@@ -16,7 +16,7 @@ pending error. See [STATUS.md](STATUS.md).
 - COSMIC desktop
 - graphical Qt6 installer
 - native Go package manager called SPK
-- binary and source packages with dependency resolution
+- binary packages with dependency resolution and contributor builds via SPKBUILD
 - one rolling package repository
 
 No Fedora or other distro binaries go into the installed system.
@@ -44,6 +44,7 @@ SilenLinux/
 ├── out/          generated files
 ├── build.sh
 ├── STATUS.md
+├── CODEX_HANDOFF.md
 └── OPENCODE_HANDOFF.md
 ```
 

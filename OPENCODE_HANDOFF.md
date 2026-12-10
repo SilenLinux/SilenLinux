@@ -1,4 +1,6 @@
-# Codex handoff
+# OpenCode foundation handoff
+
+For the latest work and development order, see [CODEX_HANDOFF.md](CODEX_HANDOFF.md).
 
 Last updated: 2026-12-10. The architecture revision is complete. The commit that
 contains this file is the current tip on `event-horizon`.

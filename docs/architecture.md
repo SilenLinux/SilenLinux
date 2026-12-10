@@ -1,6 +1,6 @@
 # Architecture
 
-This is what Silen should become. None of it is finished.
+This describes the target system. See [Status](../STATUS.md) for what works.
 
 ## Platform
 
@@ -28,18 +28,22 @@ A basic install should give a working graphical desktop, not just a shell.
 SPK is the native package manager. It's written in Go and uses the standard
 library where practical.
 
-- Binary packages and source builds
+- Binary installs and binary upgrades
 - Automatic dependency resolution
 - `.spk` files are zstd-compressed tar archives
 - Metadata lives in `metadata.toml`
 - File hashes live in `manifest.sha256`
-- Source builds use Bash SPKBUILD recipes
+- Contributors build binary packages from Bash SPKBUILD recipes in rootless Podman
 - One official rolling repository
 - Repository indexes use a strict text format, never executable shell
-- Package and index signing will be added later
+- Signed indexes include the SHA-256 of every binary package
 
 Binary packages will be distributed through GitHub Releases. Source recipes stay
-in the packages repo.
+in the packages repo. SPK will build them using a digest-pinned image at
+`ghcr.io/silenlinux/build` based on independent Silen. A contributor can use
+the same static SPK executable on other x86_64 Linux distributions. Live system
+modification is reserved for independent Silen. SPK may manage an explicitly
+selected isolated Silen root on another host.
 
 ## Installer
 

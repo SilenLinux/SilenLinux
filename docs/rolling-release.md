@@ -25,20 +25,20 @@ request that promotes the package.
 Packages are named `name-version-release-x86_64.spk`. `release` goes up when we
 rebuild the same upstream version. Dependencies live in `metadata.toml`.
 
-SPK supports binary packages and source builds from Bash SPKBUILD recipes.
-Binary packages will be published in GitHub Releases. Source recipes stay in the
-packages repo.
+Installs and updates use binary packages. Contributors use Bash SPKBUILD
+recipes to produce binaries. The project publishes its own builds in GitHub
+Releases and keeps source recipes in the packages repo.
 
 The repository index is generated as plain text. It is parsed as literal data
-and never sourced or evaluated. Signing and verification will be added before
-the repository is used as a trusted source.
+and never sourced or evaluated. SPK verifies an Ed25519 signature before it
+uses the index and checks the signed hash of any binary it downloads.
 
 ## Updates
 
 1. Build and test the package.
 2. Save source checksums and a build manifest.
 3. Publish the binary to GitHub Releases.
-4. Regenerate the rolling repository index.
+4. Publish one signed index with a higher serial after every binary is available.
 5. Keep old metadata so a rollback is possible.
 
 Signing keys, mirrors, snapshots and retention are still open. We don't claim

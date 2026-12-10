@@ -1,8 +1,7 @@
 # SPK format (draft)
 
-SPK is Silen's native package manager. It's written in Go and supports binary
-and source packages. The full draft is in the SPK repo (`SPEC.md`). This is the
-short version.
+SPK installs binary packages. The format is documented in the SPK repo
+(`SPEC.md`).
 
 ## Package file
 
@@ -21,10 +20,10 @@ Keep metadata minimal: `name`, `version`, `release`, `architecture`,
 `description`, `license`, `upstream_url`, `depends`, `build_depends` and
 `installed_size`.
 
-## Source packages
+## Recipes
 
-Source packages are built from Bash SPKBUILD recipes. The result is a binary
-`.spk` package. Both kinds are stored together in one rolling repository.
+SPKBUILD recipes describe how to create a binary `.spk` package. They live in
+the recipes repo. The rolling repository index lists binary packages.
 
 ## Repository index
 
@@ -38,7 +37,7 @@ release="1"
 arch="x86_64"
 depends="glibc"
 filename="hello-2.12.1-1-x86_64.spk"
-sha256="8d99142afd92576f30b0cd7cb42a8dc6809998bc5d607d88761f512e26c7db20"
+sha256="<binary package SHA-256>"
 url="https://github.com/SilenLinux/packages/releases/download/..."
 ```
 
@@ -55,7 +54,8 @@ Rules:
 - Index files are never sourced or passed to `eval`. SPK parses the values as
   literal strings.
 
-Index signing is planned. Until then, don't treat an index as trusted.
+The signed file includes an Ed25519 signature and a serial. SPK refuses an
+invalid signature or a serial older than its cached index.
 
 ## Paths
 
@@ -83,5 +83,6 @@ spk build
 
 ## Status
 
-Skeleton only. Package reading, writing, dependency handling, repository sync
-and installs are pending. Don't claim SPK works yet.
+SPK reads and verifies packages, syncs and queries a configured signed index,
+and installs and removes binaries in an explicit disposable root. Package
+creation, live installs and upgrades are pending.
