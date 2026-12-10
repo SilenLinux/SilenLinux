@@ -55,6 +55,23 @@ else
     version="$2"
 fi
 [[ "$version" =~ ^[1-9][0-9]*\.[0-9]+(\.[0-9]+)?$ ]] || die "invalid stable version $version"
+package="linux-$version-1-x86_64.spk"
+headers="linux-headers-$version-1-x86_64.spk"
+"$project/build.sh" spk
+recipe="$(sha256sum "$project/kernel/silen-kbuild" "$project/kernel/config" | sha256sum | cut -d' ' -f1)"
+stamp="$work/linux-$version.sha256"
+select_kernel() {
+    printf '%s\n' "$version" > "$work/selected.tmp"
+    mv -T -- "$work/selected.tmp" "$work/selected"
+}
+
+if [[ -f "$stamp" && "$(head -n1 "$stamp")" == "$recipe" ]] &&
+    (cd -- "$out/packages"; tail -n +2 "$stamp" | sha256sum --status -c - &&
+        "$out/work/spk" verify "$package" && "$out/work/spk" verify "$headers"); then
+    select_kernel
+    printf 'Using verified Linux %s packages\n' "$version"
+    exit
+fi
 printf 'Building Linux %s\n' "$version"
 archive="linux-$version.tar"
 url="https://cdn.kernel.org/pub/linux/kernel/v${version%%.*}.x"
@@ -81,7 +98,6 @@ gpgv --homedir "$build/gnupg" --keyring trusted.gpg --status-fd 1 \
     awk -v expected="$signer" '$2 == "VALIDSIG" && $NF == expected {valid=1} END {exit !valid}'
 
 cp -- "$project/kernel/config" "$build/config"
-"$project/build.sh" spk
 [[ "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || die "rootless Podman is required"
 podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
     --userns=keep-id --user "$(id -u):$(id -g)" -v "$build:/build:Z" -w /build \
@@ -94,7 +110,7 @@ rm -- "linux-$version.tar"
 cd "linux-$version"
 
 make KCONFIG_ALLCONFIG=/build/config allnoconfig
-for symbol in EFI EFI_STUB FILE_LOCKING BLK_DEV_INITRD DEVTMPFS SERIAL_8250_CONSOLE VIRTIO_BLK VIRTIO_NET SCSI_VIRTIO SQUASHFS_ZSTD OVERLAY_FS EXT4_FS; do
+for symbol in EFI EFI_STUB VT_CONSOLE BLK_DEV_DM BLK_DEV_NVME VFAT_FS USB_XHCI_PCI USB_STORAGE USB_HID FILE_LOCKING BLK_DEV_INITRD DEVTMPFS SERIAL_8250_CONSOLE VIRTIO_BLK VIRTIO_NET SCSI_VIRTIO SQUASHFS_ZSTD OVERLAY_FS EXT4_FS; do
     if ! grep -Fxq "CONFIG_$symbol=y" .config; then
         printf 'Missing required kernel config %s\n' "$symbol" >&2
         exit 1
@@ -150,5 +166,11 @@ done
 for name in linux linux-headers; do
     mv -T -- "$build/$name-$version-1-x86_64.spk" "$out/packages/$name-$version-1-x86_64.spk"
 done
+{
+    printf '%s\n' "$recipe"
+    (cd -- "$out/packages"; sha256sum "$package" "$headers")
+} > "$build/packages.sha256"
+mv -T -- "$build/packages.sha256" "$stamp"
+select_kernel
 if [[ "${SILEN_KEEP_WORK:-0}" == 0 ]]; then rm -rf -- "$build"; fi
 printf 'Packages saved in %s\n' "$out/packages"
