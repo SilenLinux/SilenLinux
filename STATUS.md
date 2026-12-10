@@ -33,6 +33,8 @@ Last updated: 2026-12-10
 - Development container built successfully with Podman 6.2.1 and the pinned
   Debian trixie-slim digest.
 - GitHub pushes verified with `git ls-remote` for all four repositories.
+- Fresh shallow clones from GitHub re-passed `build.sh help`, the pending
+  kernel error, the SPK build/CTest, and generated-file checks.
 
 ## Not implemented
 

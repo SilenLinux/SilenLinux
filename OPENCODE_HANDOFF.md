@@ -119,10 +119,11 @@ packaging). Do not claim anything is bootable until it has actually booted.
 
 - Backup repo: `main` at `3632d242810a35f51d5b8d37dc0bf6ae34d34e43`;
   additional pushed branches `Silen-Linux_gui`, `main-legacy-bash`; four tags.
-- New main repo: `event-horizon` at
+- New main repo: `event-horizon` foundation commit
   `f756686c4c86a57245be9ae492c9d8d30a646441`, based on `main`
-  (`3632d242810a35f51d5b8d37dc0bf6ae34d34e43`). The commit containing this
-  handoff update is the latest tip.
+  (`3632d242810a35f51d5b8d37dc0bf6ae34d34e43`). Verified foundation +
+  container/handoff tip: `6e462da8a705a14d77727fd3277f9300898e694f`. The
+  commit containing this metadata revision is the latest tip.
 - `spk`: `main` at `1435c6757937edf44fb12372f5f5d9c6151b9be9`.
 - `packages`: `main` at `671f2de367b9b32c2090c210891d321c602d8229`.
 - All remote heads verified with `git ls-remote` after push.
@@ -234,6 +235,11 @@ gh repo edit SilenLinux/SilenLinux --description ...
   bc, cpio, zstd, and pahole are present.
 - GitHub push verification: `git ls-remote` matches the local heads for
   `SilenLinux` (`event-horizon`), `spk`, `packages`, and `silen_fedora`.
+- Fresh shallow clones from GitHub were tested: `SilenLinux` `build.sh help`
+  passes, `build.sh kernel` returns the explicit pending error, branding
+  assets exist, and no generated files are tracked. The cloned `spk` builds
+  and passes CTest; the cloned `packages` recipes contain the verified
+  checksums.
 - Fastfetch config and ASCII art byte-for-byte comparison: pass.
 - Example source checksums computed from real downloads:
   `hello-2.12.1.tar.gz` =
