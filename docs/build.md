@@ -17,8 +17,8 @@ to a Go executable or use the Go toolchain in the development image.
 sources. Use `--version VERSION` for another stable release. Set `JOBS` for
 parallel jobs and `SILEN_KEEP_WORK=1` to keep successful kernel work directories.
 
-`bootstrap` builds Binutils, GCC and a glibc sysroot with Bash and
-Coreutils. The full runtime assembly is pending. See [the bootstrap notes](../bootstrap/README.md).
+`bootstrap` builds the cross toolchain and assembles the independent
+systemd root in `out/rootfs/`. See [the bootstrap notes](../bootstrap/README.md).
 
 `packages` needs the sibling packages repo and a verified independent
 `SPK_BUILD_IMAGE` digest. The official build image is pending.

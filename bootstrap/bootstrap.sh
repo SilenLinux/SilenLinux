@@ -10,8 +10,8 @@ stage="${1:-all}"
 
 die() { printf 'bootstrap: %s\n' "$*" >&2; exit 1; }
 
-(($# <= 1)) || die "usage: bootstrap.sh [cross-binutils | cross-gcc | cross-glibc | cross-userland]"
-[[ "$stage" == all || "$stage" == cross-binutils || "$stage" == cross-gcc || "$stage" == cross-glibc || "$stage" == cross-userland ]] || die "unknown stage $stage"
+(($# <= 1)) || die "usage: bootstrap.sh [cross-binutils | cross-gcc | cross-glibc | cross-userland | cross-systemd]"
+[[ "$stage" == all || "$stage" == cross-binutils || "$stage" == cross-gcc || "$stage" == cross-glibc || "$stage" == cross-userland || "$stage" == cross-systemd ]] || die "unknown stage $stage"
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer"
 for dir in "$work" "$work/sources" "$out/logs"; do
     [[ "$(realpath -m -- "$dir")" == "$dir" ]] || die "unsafe directory $dir"
@@ -281,6 +281,6 @@ rm -rf -- "$scratch"
 BUILD
 
 printf 'Cross-built Bash and Coreutils staged in %s/sysroot\n' "$work"
-if [[ "$stage" == all ]]; then
-    die "systemd, authentication, networking and runtime assembly are pending; no live root was produced"
-fi
+[[ "$stage" != cross-userland ]] || exit 0
+
+. "$project/bootstrap/runtime.sh"

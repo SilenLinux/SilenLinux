@@ -16,6 +16,7 @@ See the [development setup](docs/development-environment.md) for Go and the
 rootless Podman image. Build the kernel with `./build.sh kernel` or compile
 SPK with `./build.sh spk`. Build output goes in `out/`.
 
-The independent base system and live ISO are still in development.
+The independent base builds from source. The diagnostic ISO boots in QEMU
+with OVMF. The release ISO is still in development.
 For packages, see the [recipe repo](https://github.com/SilenLinux/packages).
 For build details, see [docs/build.md](docs/build.md).
