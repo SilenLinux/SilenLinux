@@ -194,7 +194,7 @@ func main() {
 		check(fmt.Errorf("SPK did not remove the test package: %v", err))
 	}
 	if _, err := os.Stat("/target/probe-packages"); err == nil {
-		for _, name := range []string{"glibc", "ncurses", "hello", "fastfetch", "tree", "vim"} {
+		for _, name := range []string{"glibc", "ncurses", "hello", "fastfetch", "tree", "vim", "nano"} {
 			files, err := filepath.Glob("/target/probe-packages/" + name + "-[0-9]*.spk")
 			check(err)
 			if len(files) != 1 {
@@ -206,6 +206,7 @@ func main() {
 		run("/usr/bin/fastfetch", "--config", "/etc/xdg/fastfetch/config.jsonc")
 		run("/usr/bin/tree", "--version")
 		run("/usr/bin/vim", "--version")
+		run("/usr/bin/nano", "--version")
 		run(spk, "rm", "hello")
 		if _, err := os.Lstat("/target/usr/bin/hello"); !os.IsNotExist(err) {
 			check(fmt.Errorf("GNU Hello was not removed: %v", err))

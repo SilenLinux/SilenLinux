@@ -11,6 +11,6 @@ and a matching dracut live initramfs at `out/work/iso/initramfs-KERNELRELEASE.im
 Full live boot, login and networking tests are still pending.
 
 Set `SILEN_SMOKE_APPS=1` to test local packages for glibc, ncurses, GNU
-Hello, Fastfetch, Tree and Vim in the diagnostic guest. Place one archive
+Hello, Fastfetch, Tree, Vim and Nano in the diagnostic guest. Place one archive
 for each under `out/work/iso/smoke-packages/`. This test installs those
 packages into the guest and removes GNU Hello.
