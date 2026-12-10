@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 import argparse
+from contextlib import nullcontext
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
 import selectors
+from shlex import quote
 import shutil
 import subprocess
 import tempfile
 import time
+from threading import Thread
 
 parser = argparse.ArgumentParser(description="Boot and test the normal Silen live ISO")
 parser.add_argument("ovmf_code", type=Path)
 parser.add_argument("ovmf_vars", type=Path)
+parser.add_argument("--hello-package", type=Path, help="Local GNU Hello SPK archive")
 args = parser.parse_args()
 out = Path(__file__).resolve().parents[1] / "out"
 image = out / "iso" / "silen-linux-x86_64.iso"
@@ -18,7 +23,24 @@ subprocess.run(
     ["sha256sum", "-c", image.name + ".sha256"], cwd=image.parent, check=True
 )
 
-with tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work") as tmp:
+class PackageDownload(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/hello.spk":
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(package_data)))
+        self.end_headers()
+        self.wfile.write(package_data)
+
+
+download = nullcontext()
+if args.hello_package:
+    package_data = args.hello_package.read_bytes()
+    download = HTTPServer(("127.0.0.1", 0), PackageDownload)
+    Thread(target=download.handle_request, daemon=True).start()
+
+with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work") as tmp:
     vars_file = shutil.copyfile(args.ovmf_vars, Path(tmp) / "vars.fd")
     with (
         (out / "logs" / "live-serial.log").open("wb") as log,
@@ -81,14 +103,34 @@ with tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work") as tmp:
                 b'sleep 1; done'
             )
             expect(b"SILEN_DNS_OK", timeout=60)
+            if args.hello_package:
+                send(
+                    b'ip -4 address show scope global | grep -q "10.0.2.15/" && '
+                    b'ping -c 1 -W 3 10.0.2.2 && curl --fail --silent --show-error --max-time 30 '
+                    b'https://www.kernel.org/releases.json -o /tmp/releases.json && '
+                    b'printf "SILEN_HTTPS_%s\\n" OK'
+                )
+                expect(b"SILEN_HTTPS_OK", timeout=60)
+                url = f"http://10.0.2.2:{download.server_port}/hello.spk"
+                package_path = quote(f"/tmp/{args.hello_package.name}")
+                command = (
+                    f"curl -fsS {url} -o {package_path} && "
+                    f"sudo -n spk get {package_path} && hello && sudo -n spk rm hello && "
+                    'test ! -e /usr/bin/hello && printf "SILEN_PACKAGE_%s\\n" OK'
+                )
+                send(command.encode())
+                expect(b"SILEN_PACKAGE_OK")
             send(b"sudo -n reboot")
             login()
             send(b"sudo -n poweroff")
-            guest.wait(timeout=90)
+            shutdown_output, _ = guest.communicate(timeout=90)
+            log.write(shutdown_output)
             if guest.returncode:
                 raise RuntimeError(f"QEMU exited with {guest.returncode}. See {log.name}.")
         finally:
             if guest.poll() is None:
                 guest.kill()
 
-print("The live ISO passed the UEFI, login, writable root, SPK, reboot and poweroff checks.")
+print("The live ISO passed the UEFI, login, overlay, terminal apps, SPK, DNS, reboot and poweroff checks.")
+if args.hello_package:
+    print("The live ISO also passed the DHCP, ping, HTTPS and local GNU Hello package checks.")

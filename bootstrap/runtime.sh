@@ -206,6 +206,7 @@ rm -rf -- "$scratch"
 BUILD
 
 . "$project/bootstrap/terminal.sh"
+. "$project/bootstrap/network.sh"
 
 root="$out/rootfs"
 [[ "$(realpath -m -- "$root")" == "$root" ]] || die "unsafe root filesystem path"
@@ -213,6 +214,8 @@ runtime="$(mktemp -d "$work/rootfs-XXXXXXXX")"
 trap 'printf "Root assembly files: %s\n" "$runtime"' ERR
 install -d "$runtime/root/"{boot,dev,etc/spk,home,proc,root,run,sys,tmp,usr/bin,usr/lib,var/cache,var/lib,var/tmp}
 chmod 1777 "$runtime/root/"{tmp,var/tmp}
+install -d "$runtime/root/etc/sysctl.d"
+printf "%s\n" "net.ipv4.ping_group_range = 0 2147483647" > "$runtime/root/etc/sysctl.d/50-ping.conf"
 for dir in bin lib libexec share; do
     [[ -d "$work/sysroot/usr/$dir" ]] || continue
     cp -a -- "$work/sysroot/usr/$dir" "$runtime/root/usr/"

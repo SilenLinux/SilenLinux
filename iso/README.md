@@ -5,8 +5,9 @@ Run `make iso`. The output is `out/iso/silen-linux-x86_64.iso` and
 Dracut for loading the SquashFS root with a temporary writable overlay.
 
 The live image includes Fastfetch, Vim, Nano and Tree. It currently uses
-systemd-networkd for wired DHCP. NetworkManager, Wi-Fi firmware and signed
-repository setup are still pending.
+systemd-networkd for wired DHCP. Use `ip`, `ping` and `curl` to check
+network access. NetworkManager, Wi-Fi firmware and signed repository setup
+are still pending.
 
 ## Test in a VM
 
@@ -35,5 +36,7 @@ boot and login test. It starts the normal image and saves the boot log
 under `out/logs/`.
 
 The serial test checks systemd, login, writes to the overlay, the terminal
-apps, SPK listing, DNS, reboot and shutdown. Wireless hardware and signed
-repository checks are still pending.
+apps, SPK listing, DNS, reboot and shutdown. Add `--hello-package PATH`
+with a self-contained GNU Hello SPK archive to also test DHCP, ping, HTTPS,
+and local package installation and removal. The test serves the archive
+through the VM host loopback interface.
