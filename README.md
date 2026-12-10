@@ -17,9 +17,10 @@ The build saves the ISO and its SHA-256 checksum under `out/iso/`.
 Later builds reuse compiled components.
 
 Log in to the live console as `silen` with password `silen`. The root
-account is locked. Use `sudo` for administrator commands. Wired DHCP is
-available. NetworkManager, Wi-Fi, COSMIC and the NVIDIA profiles are in
-development. Secure Boot signing is pending.
+account is locked. Wired DHCP uses NetworkManager. Run `sudo nmtui` to
+choose a Wi-Fi network or `sudo nmcli --ask device wifi connect "NETWORK_NAME"`.
+Wi-Fi on real hardware still needs testing. COSMIC, the NVIDIA profiles
+and Secure Boot signing are in development.
 
 Use `sudo spk ls` to list registered packages and `sudo spk get ./NAME.spk`
 to install a local archive. Live changes are temporary. See the

@@ -203,6 +203,7 @@ BUILD
 
 . "$project/bootstrap/terminal.sh"
 . "$project/bootstrap/network.sh"
+. "$project/bootstrap/network-manager.sh"
 
 root="$out/rootfs"
 [[ "$(realpath -m -- "$root")" == "$root" ]] || die "unsafe root filesystem path"
@@ -241,15 +242,18 @@ session required pam_unix.so
 session required pam_systemd.so
 PAM
 printf 'passwd: files\ngroup: files\nshadow: files\nhosts: files dns\n' > "$runtime/root/etc/nsswitch.conf"
-mkdir -p "$runtime/root/etc/systemd/network" "$runtime/root/etc/systemd/system/multi-user.target.wants"
-cat > "$runtime/root/etc/systemd/network/20-wired.network" <<'NETWORK'
-[Match]
-Type=ether
-
-[Network]
-DHCP=yes
+mkdir -p "$runtime/root/etc/NetworkManager" "$runtime/root/etc/systemd/system-preset" \
+    "$runtime/root/etc/systemd/system/multi-user.target.wants"
+cat > "$runtime/root/etc/NetworkManager/NetworkManager.conf" <<'NETWORK'
+[main]
+dhcp=internal
+dns=systemd-resolved
 NETWORK
-for service in systemd-networkd systemd-resolved; do
+cat > "$runtime/root/etc/systemd/system-preset/10-silen.preset" <<'PRESET'
+enable NetworkManager.service
+disable systemd-networkd*
+PRESET
+for service in NetworkManager systemd-resolved; do
     ln -s "../../../../usr/lib/systemd/system/$service.service" \
         "$runtime/root/etc/systemd/system/multi-user.target.wants/$service.service"
 done

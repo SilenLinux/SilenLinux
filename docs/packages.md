@@ -9,7 +9,8 @@ Silen uses one rolling package repository. `core`, `extra` and `desktop`
 organize the [source recipes](https://github.com/SilenLinux/packages).
 Published binaries will have hashes recorded in signed repository
 metadata. SPK parses the index as data and verifies its Ed25519 signature
-before using it. The official repository and full system upgrades are
+before using it. `spk index` checks published assets over HTTPS before
+signing the index. The official repository and full system upgrades are
 still pending.
 
 See [SPK](https://github.com/SilenLinux/spk) for CLI usage and the archive

@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 import argparse
-from contextlib import nullcontext
+import base64
+from contextlib import ExitStack, nullcontext
+import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
 import selectors
 from shlex import quote
 import shutil
+import ssl
 import subprocess
 import tempfile
 import time
@@ -17,7 +20,10 @@ parser.add_argument("ovmf_code", type=Path)
 parser.add_argument("ovmf_vars", type=Path)
 parser.add_argument("--usb", action="store_true", help="Boot the same ISO as a USB drive")
 parser.add_argument("--hello-package", type=Path, help="Local GNU Hello SPK archive")
+parser.add_argument("--signed-repo", action="store_true", help="Test a signed HTTPS repository and dependency install")
 args = parser.parse_args()
+if args.signed_repo and not args.hello_package:
+    parser.error("--signed-repo requires --hello-package")
 out = Path(__file__).resolve().parents[1] / "out"
 image = out / "iso" / "silen-linux-x86_64.iso"
 subprocess.run(
@@ -46,13 +52,82 @@ class PackageDownload(BaseHTTPRequestHandler):
         self.wfile.write(package_data)
 
 
+def test_repository(directory):
+    class Assets(BaseHTTPRequestHandler):
+        def do_GET(self):
+            data = files.get(self.path)
+            if data is None:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    def openssl(*options):
+        return subprocess.run(
+            ["openssl", *options], cwd=directory, check=True, capture_output=True,
+        ).stdout
+
+    directory = Path(directory)
+    openssl("genpkey", "-algorithm", "ED25519", "-out", "index-key.pem")
+    public_key = openssl("pkey", "-in", "index-key.pem", "-pubout", "-outform", "DER")[-32:]
+    openssl(
+        "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+        "-noenc", "-keyout", "tls-key.pem", "-out", "cert.pem", "-days", "1",
+        "-subj", "/CN=Silen VM fixture", "-addext", "subjectAltName=IP:10.0.2.2",
+    )
+    program = directory / "root/usr/bin/live-probe"
+    program.parent.mkdir(parents=True)
+    program.write_text("#!/usr/bin/bash\nexec hello\n")
+    program.chmod(0o755)
+    metadata = directory / "metadata.toml"
+    metadata.write_text(
+        'name = "live-probe"\nversion = "1.0"\nrelease = 1\narchitecture = "x86_64"\n'
+        'description = "Live repository test"\nlicense = "MIT"\ndepends = ["hello"]\n'
+    )
+    subprocess.run([out / "work/spk", "pack", "metadata.toml", "root"], cwd=directory, check=True)
+
+    server = HTTPServer(("127.0.0.1", 0), Assets)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(directory / "cert.pem", directory / "tls-key.pem")
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    address = f"https://10.0.2.2:{server.server_port}"
+    hello_version, hello_release = args.hello_package.name.removeprefix("hello-").removesuffix("-x86_64.spk").rsplit("-", 1)
+    probe = directory / "live-probe-1.0-1-x86_64.spk"
+    files = {f"/{args.hello_package.name}": package_data, f"/{probe.name}": probe.read_bytes()}
+    records = []
+    for package, version, release, deps, filename in (
+        ("hello", hello_version, hello_release, "", args.hello_package.name),
+        ("live-probe", "1.0", "1", "hello", probe.name),
+    ):
+        digest = hashlib.sha256(files[f"/{filename}"]).hexdigest()
+        records.append(
+            f'name="{package}"\nversion="{version}"\nrelease="{release}"\narch="x86_64"\n'
+            f'depends="{deps}"\nfilename="{filename}"\nsha256="{digest}"\nurl="{address}/{filename}"\n'
+        )
+    signed = "SPK1 1\n" + "\n".join(records)
+    (directory / "unsigned").write_text(signed)
+    signature = openssl("pkeyutl", "-sign", "-rawin", "-inkey", "index-key.pem", "-in", "unsigned")
+    files["/index.signed"] = signature.hex().encode() + b"\n" + signed.encode()
+    config = f'url = "{address}/index.signed"\npublic_key = "{public_key.hex()}"\n'
+    Thread(target=server.serve_forever, daemon=True).start()
+    return server, (directory / "cert.pem").read_bytes(), config.encode()
+
+
 download = nullcontext()
 if args.hello_package:
     package_data = args.hello_package.read_bytes()
-    download = HTTPServer(("127.0.0.1", 0), PackageDownload)
-    Thread(target=download.handle_request, daemon=True).start()
+    if not args.signed_repo:
+        download = HTTPServer(("127.0.0.1", 0), PackageDownload)
+        Thread(target=download.handle_request, daemon=True).start()
 
-with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work") as tmp:
+with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work") as tmp, ExitStack() as fixtures:
+    if args.signed_repo:
+        repo_dir = fixtures.enter_context(tempfile.TemporaryDirectory(prefix="repo-", dir=tmp))
+        server, cert, config = test_repository(repo_dir)
+        fixtures.enter_context(server)
+        fixtures.callback(server.shutdown)
     vars_file = shutil.copyfile(args.ovmf_vars, Path(tmp) / "vars.fd")
     with (
         (out / "logs" / log_name).open("wb") as log,
@@ -137,6 +212,22 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             )
             expect(b"SILEN_TOOLS_OK")
             send(
+                b'nm-online --quiet --timeout=30 && systemctl is-active NetworkManager && '
+                b'! systemctl is-active --quiet systemd-networkd && '
+                b'nmcli device status && nmcli device wifi list && '
+                b'sudo -n systemctl start wpa_supplicant.service && '
+                b'busctl --system --no-pager list | grep -F fi.w1.wpa_supplicant1 && '
+                b'sudo -n spk ls | grep -F linux-firmware-wifi && '
+                b'test -s /usr/lib/firmware/regulatory.db.p7s && '
+                b'printf "SILEN_NM_%s\\n" OK'
+            )
+            expect(b"SILEN_NM_OK", timeout=60)
+            send(b'stty rows 24 cols 80 && TERM=vt100 sudo -n nmtui')
+            expect(b"Edit a connection", timeout=30)
+            guest.stdin.write(b"\x1b")
+            guest.stdin.flush()
+            expect(b"$ ", timeout=30)
+            send(
                 b'for attempt in {1..15}; do '
                 b'if getent ahostsv4 kernel.org; then printf "SILEN_DNS_%s\\n" OK; break; fi; '
                 b'sleep 1; done'
@@ -151,15 +242,30 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                     b'printf "SILEN_HTTPS_%s\\n" OK'
                 )
                 expect(b"SILEN_HTTPS_OK", timeout=70)
-                url = f"http://10.0.2.2:{download.server_port}/hello.spk"
-                package_path = quote(f"/tmp/{args.hello_package.name}")
-                command = (
-                    f"curl -fsS {url} -o {package_path} && "
-                    f"sudo -n spk get {package_path} && hello && sudo -n spk rm hello && "
-                    'test ! -e /usr/bin/hello && printf "SILEN_PACKAGE_%s\\n" OK'
-                )
-                send(command.encode())
-                expect(b"SILEN_PACKAGE_OK")
+                if args.signed_repo:
+                    command = (
+                        f"echo {base64.b64encode(cert).decode()} | base64 -d > /tmp/repo-cert.pem && "
+                        f"echo {base64.b64encode(config).decode()} | base64 -d > /tmp/repository.toml && "
+                        "sudo -n install -m644 /tmp/repository.toml /etc/spk/repository.toml && "
+                        "sudo -n env SSL_CERT_FILE=/tmp/repo-cert.pem spk sync && "
+                        "sudo -n spk ls -a && sudo -n spk search hello && sudo -n spk info hello && "
+                        "sudo -n env SSL_CERT_FILE=/tmp/repo-cert.pem spk get live-probe && "
+                        "hello && live-probe && sudo -n spk ls && "
+                        "! sudo -n spk rm hello && sudo -n spk rm live-probe && sudo -n spk rm hello && "
+                        'test ! -e /usr/bin/hello && printf "SILEN_PACKAGE_%s\\n" OK'
+                    )
+                    send(command.encode())
+                    expect(b"SILEN_PACKAGE_OK", timeout=60)
+                else:
+                    url = f"http://10.0.2.2:{download.server_port}/hello.spk"
+                    package_path = quote(f"/tmp/{args.hello_package.name}")
+                    command = (
+                        f"curl -fsS {url} -o {package_path} && "
+                        f"sudo -n spk get {package_path} && hello && sudo -n spk rm hello && "
+                        'test ! -e /usr/bin/hello && printf "SILEN_PACKAGE_%s\\n" OK'
+                    )
+                    send(command.encode())
+                    expect(b"SILEN_PACKAGE_OK")
             send(b"sudo -n reboot")
             login()
             send(b"sudo -n poweroff")
@@ -171,6 +277,8 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             if guest.poll() is None:
                 guest.kill()
 
-print("The live ISO passed the UEFI, login, D-Bus, logind, virtual terminal, overlay, tools, SPK, DNS, reboot and poweroff checks.")
-if args.hello_package:
+print("The live ISO passed the UEFI, login, D-Bus, logind, virtual terminal, overlay, tools, SPK, NetworkManager, DNS, reboot and poweroff checks.")
+if args.signed_repo:
+    print("The live ISO also passed the signed HTTPS repository, DHCP, dependency installation and removal checks.")
+elif args.hello_package:
     print("The live ISO also passed the DHCP, ping, HTTPS and local GNU Hello package checks.")

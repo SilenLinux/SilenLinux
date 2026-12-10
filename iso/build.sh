@@ -24,6 +24,8 @@ read -r version < "$out/work/kernel/selected"
 [[ "$version" =~ ^[1-9][0-9]*\.[0-9]+(\.[0-9]+)?$ ]] || die "invalid kernel version"
 kernel="$out/packages/linux-$version-1-x86_64.spk"
 [[ -f "$kernel" ]] || die "kernel package $kernel is missing"
+firmware="$("$project/bootstrap/firmware.sh" filename)"
+[[ -f "$firmware" ]] || die "firmware package $firmware is missing"
 for dir in "$work" "$work/sources" "$out/logs" "$out/iso"; do
     [[ "$(realpath -m -- "$dir")" == "$dir" ]] || die "unsafe directory $dir"
     mkdir -p -- "$dir"
@@ -82,7 +84,7 @@ hash_tree() {
 }
 inputs="$( {
     hash_tree -C "$root"
-    sha256sum "$kernel" "$out/work/spk" "$project/iso/build.sh" "$project/config/fastfetch/"*
+    sha256sum "$kernel" "$firmware" "$out/work/spk" "$project/iso/build.sh" "$project/config/fastfetch/"*
     hash_tree -C "$work/grub"
     podman image inspect --format '{{.Id}}' "$image"
 } | sha256sum | cut -d' ' -f1)"
@@ -127,6 +129,7 @@ for tool in halt poweroff reboot; do
     ln -sfn systemctl "$scratch/root/usr/bin/$tool"
 done
 "$out/work/spk" --root "$scratch/root" get "$kernel"
+"$out/work/spk" --root "$scratch/root" get "$firmware"
 images=("$scratch/root/boot"/vmlinuz-*)
 (("${#images[@]}" == 1)) || die "expected one installed kernel image"
 install -m644 "${images[0]}" "$scratch/cd/boot/vmlinuz"

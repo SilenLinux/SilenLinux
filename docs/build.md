@@ -46,5 +46,7 @@ python3 iso/test-live.py "$OVMF_CODE" "$OVMF_VARS"
 
 Use `--usb` to test the same image as an emulated USB drive. Add
 `--hello-package PATH` with a self-contained GNU Hello SPK archive
-to check DHCP, HTTPS and the live package install and removal. Boot
-logs are saved under `out/logs/`.
+to check DHCP, HTTPS and the live package install and removal. Add
+`--signed-repo` with OpenSSL available to test a temporary signed
+repository and dependency installation. Boot logs are saved under
+`out/logs/`.
