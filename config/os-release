@@ -1,3 +1,4 @@
+# Release-specific values. Keep general project text generic.
 NAME="Silen Linux"
 ID=silen
 VERSION="2.0 (Event Horizon)"

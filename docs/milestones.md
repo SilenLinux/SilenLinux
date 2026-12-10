@@ -16,23 +16,26 @@ glibc, systemd, merged `/usr`, no foreign packages, validation pass.
 
 ## M3: Kernel
 
-Pinned source, verified signature, config, modules, headers and an SPK package.
+Pinned source, verified signature, latest stable config, modules, headers and an
+SPK package.
 
 ## M4: SPK
 
-Read and write `.spk`, metadata, manifest checks, install, remove and query.
+Go package manager, `.spk` read and write, metadata, manifest checks, install,
+remove, query, dependency resolution and repository index parsing.
 
 ## M5: Desktop
 
 COSMIC, Wayland, Mesa, PipeWire/WirePlumber and NetworkManager.
 
-## M6: ISO and installer
+## M6: Installer and ISO
 
-UEFI image boots under OVMF. The installer completes a real install.
+Qt6 installer with UEFI install, ext4, user setup, base and COSMIC install, and
+GRUB. The ISO boots under OVMF.
 
 ## M7: Rolling release
 
-Testing/stable channels, signed metadata, reproducible builds and upgrades.
+One rolling repository, signed metadata, reproducible builds and upgrades.
 
 ## Rules
 

@@ -3,13 +3,14 @@
 
 set -euo pipefail
 
-readonly PROJECT_NAME="Silen Linux 2.0 (Event Horizon)"
+readonly PROJECT_NAME="Silen Linux"
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly PROJECT_ROOT="$SCRIPT_DIR"
 readonly OUT_DIR="$PROJECT_ROOT/out"
 readonly LOG_DIR="$OUT_DIR/logs"
 readonly BOOTSTRAP_SCRIPT="$PROJECT_ROOT/bootstrap/bootstrap.sh"
 readonly KERNEL_SCRIPT="$PROJECT_ROOT/kernel/silen-kbuild"
+readonly INSTALLER_SCRIPT="$PROJECT_ROOT/installer/build-installer.sh"
 readonly ISO_SCRIPT="$PROJECT_ROOT/iso/build-iso.sh"
 readonly PACKAGES_REPO="$PROJECT_ROOT/../packages"
 
@@ -40,8 +41,9 @@ Commands:
   bootstrap   Build the independent base system (implementation pending)
   kernel      Build the Linux kernel (see kernel/silen-kbuild)
   packages    Build SPK binary packages (implementation pending)
+  installer   Build the Qt6 installer (implementation pending)
   iso         Assemble the bootable ISO (implementation pending)
-  all         Run bootstrap, kernel, packages, and iso in order
+  all         Run bootstrap, kernel, packages, installer, and iso in order
   clean       Remove generated data under out/ only
   help        Show this help
 
@@ -49,7 +51,7 @@ The commands are placeholders except for clean/help. Stages that are not
 implemented exit with an explicit "implementation pending" error.
 
 Generated files stay under:
-  out/work/  out/rootfs/  out/packages/  out/iso/  out/logs/
+  out/work/  out/rootfs/  out/packages/  out/installer/  out/iso/  out/logs/
 EOF
 }
 
@@ -58,6 +60,7 @@ init_output_tree() {
         "$OUT_DIR/work" \
         "$OUT_DIR/rootfs" \
         "$OUT_DIR/packages" \
+        "$OUT_DIR/installer" \
         "$OUT_DIR/iso" \
         "$LOG_DIR"
 }
@@ -135,8 +138,12 @@ cmd_packages() {
     if [[ ! -d "$PACKAGES_REPO" ]]; then
         die "package repository not found at $PACKAGES_REPO"
     fi
-    report_optional_tools cmake ninja
     die "package build integration is pending: 'spk build' is not implemented yet"
+}
+
+cmd_installer() {
+    log "stage: installer"
+    run_component "$INSTALLER_SCRIPT" "$@"
 }
 
 cmd_iso() {
@@ -147,10 +154,11 @@ cmd_iso() {
 }
 
 cmd_all() {
-    log "stage: all (bootstrap -> kernel -> packages -> iso)"
+    log "stage: all (bootstrap -> kernel -> packages -> installer -> iso)"
     cmd_bootstrap
     cmd_kernel
     cmd_packages
+    cmd_installer
     cmd_iso
 }
 
@@ -163,7 +171,7 @@ cmd_clean() {
         || die "refusing to clean unexpected path: $real_out"
 
     log "cleaning generated data under $real_out"
-    for target in "$OUT_DIR/work" "$OUT_DIR/rootfs" "$OUT_DIR/packages" "$OUT_DIR/iso" "$OUT_DIR/logs"; do
+    for target in "$OUT_DIR/work" "$OUT_DIR/rootfs" "$OUT_DIR/packages" "$OUT_DIR/installer" "$OUT_DIR/iso" "$OUT_DIR/logs"; do
         [[ "$(realpath -m -- "$target")" == "$real_out/"* ]] \
             || die "refusing to remove path outside out/: $target"
         rm -rf -- "$target"
@@ -189,6 +197,7 @@ main() {
         bootstrap) cmd_bootstrap "$@" ;;
         kernel)    cmd_kernel "$@" ;;
         packages)  cmd_packages "$@" ;;
+        installer) cmd_installer "$@" ;;
         iso)       cmd_iso "$@" ;;
         all)       cmd_all "$@" ;;
         clean)     cmd_clean "$@" ;;

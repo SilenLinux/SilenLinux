@@ -18,12 +18,14 @@ usage() {
 silen-kbuild: Silen Linux kernel builder (foundation skeleton)
 
 Usage:
+  silen-kbuild
   silen-kbuild latest
-  silen-kbuild stable
-  silen-kbuild lts
   silen-kbuild --version VERSION
   silen-kbuild clean
   silen-kbuild help
+
+The default command and latest both select the latest stable kernel. Release
+candidates are not selected automatically.
 
 The build commands are placeholders and exit with "implementation pending".
 They never create a fake kernel or kernel package.
@@ -140,8 +142,11 @@ validate_build() {
 }
 
 run_build() {
-    log "channel: ${CHANNEL:-explicit}"
-    log "kernel version: ${KERNEL_VERSION:-unresolved}"
+    if [[ "$CHANNEL" == "latest" ]]; then
+        log "selection: latest stable kernel (release candidates excluded)"
+    else
+        log "selection: explicit kernel version $KERNEL_VERSION"
+    fi
     init_workspace
     report_tools
     log "integration points: discover_kernel_version, download_source,"
@@ -154,16 +159,15 @@ main() {
     init_logging
 
     if (($# == 0)); then
-        usage
-        exit 2
+        set -- latest
     fi
 
     local command="$1"
     shift
 
     case "$command" in
-        latest|stable|lts)
-            CHANNEL="$command"
+        latest)
+            CHANNEL="latest"
             run_build
             ;;
         --version)

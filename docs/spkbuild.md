@@ -36,5 +36,6 @@ Rules:
   `$pkgdir`.
 - Examples are labelled and aren't CI-tested unless stated otherwise.
 
-Recipes live in `core/`, `extra/` or `desktop/`. New recipes start in
-`testing` and move to `stable` after validation.
+Recipes live in `core/`, `extra/` or `desktop/`. These are categories, not
+channels. A recipe is built and tested before its binary package is published
+to the one rolling repository.

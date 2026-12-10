@@ -5,13 +5,16 @@ Kernel build entry point.
 ## Commands
 
 ```bash
+./kernel/silen-kbuild
 ./kernel/silen-kbuild latest
-./kernel/silen-kbuild stable
-./kernel/silen-kbuild lts
 ./kernel/silen-kbuild --version 6.12.0
 ./kernel/silen-kbuild clean
 ./kernel/silen-kbuild help
 ```
+
+The default command and `latest` both mean the latest stable upstream kernel.
+Release candidates are not selected automatically. `--version` can select a
+specific version.
 
 The build commands set up the workspace and then exit with a pending error.
 `clean` only removes `out/work/kernel` after checking the path.
@@ -30,7 +33,7 @@ out/work/kernel/
 
 ## What Codex needs to add
 
-- `discover_kernel_version`: resolve the channel or version
+- `discover_kernel_version`: resolve the latest stable version or an explicit one
 - `download_source`: fetch the tarball and record its hash
 - `verify_source_signature`: verify it, and fail closed
 - `configure_kernel`: make a Silen config for UEFI, systemd, Wayland and PipeWire

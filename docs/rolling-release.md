@@ -1,32 +1,47 @@
 # Rolling release
 
-Silen 2.0 is a rolling release. The version stays 2.0 and the codename stays
-`event-horizon`. Packages keep moving.
+Silen is a rolling release. Packages keep moving. There is no fixed release
+cycle.
 
-## Channels
+## One repository
 
-The packages repo has `testing` and `stable`. New recipes go to testing first.
-They move to stable after a real build and a recorded check. Binary packages
-will go to GitHub Releases when the build and signing pipeline exists. We don't
-publish fake releases or signatures.
+There is one official rolling package repository. There are no public testing
+or stable channels.
 
-## Versions
+Packages are organized into categories in the packages repo:
+
+- `core/`: base system and libraries
+- `extra/`: extra userland packages
+- `desktop/`: COSMIC and desktop packages
+
+Categories are for organization. They are not release channels.
+
+New recipes are built and tested before they are published. A separate public
+testing repository isn't required. The test result belongs in the commit or pull
+request that promotes the package.
+
+## Packages
 
 Packages are named `name-version-release-x86_64.spk`. `release` goes up when we
-rebuild the same upstream version. Dependencies live in `metadata.toml` and
-SPKBUILD.
+rebuild the same upstream version. Dependencies live in `metadata.toml`.
 
-Kernel channels `latest`, `stable` and `lts` are build choices, not user package
-channels.
+SPK supports binary packages and source builds from Bash SPKBUILD recipes.
+Binary packages will be published in GitHub Releases. Source recipes stay in the
+packages repo.
+
+The repository index is generated as plain text. It is parsed as literal data
+and never sourced or evaluated. Signing and verification will be added before
+the repository is used as a trusted source.
 
 ## Updates
 
-1. Build and test in `testing`.
+1. Build and test the package.
 2. Save source checksums and a build manifest.
-3. Move to `stable` and publish checksummed files.
-4. Keep old metadata so a rollback is possible.
+3. Publish the binary to GitHub Releases.
+4. Regenerate the rolling repository index.
+5. Keep old metadata so a rollback is possible.
 
-Snapshots, signing keys, mirrors and retention are still open. We don't claim
+Signing keys, mirrors, snapshots and retention are still open. We don't claim
 reproducible builds yet.
 
 No releases exist yet.
