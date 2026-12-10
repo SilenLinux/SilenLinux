@@ -13,8 +13,9 @@ Updated 2026-12-10 after the basic SPK binary install milestone.
 - `/home/avren/packages`, `main`, `479e0ac`. The existing GNU Hello and
   zlib example recipes are unchanged. Neither was built in this milestone.
 - `/home/avren/silen_fedora`, `3632d242810a35f51d5b8d37dc0bf6ae34d34e43`.
-  Verified with `git rev-parse HEAD`. The private backup's earlier check is
-  recorded in [OPENCODE_HANDOFF.md](OPENCODE_HANDOFF.md).
+  Verified locally with `git rev-parse HEAD`. The read-only query
+  `git ls-remote https://github.com/SilenLinux/silen_fedora.git refs/heads/main`
+  returned the same hash. The archive was left untouched.
 
 ## SPK
 

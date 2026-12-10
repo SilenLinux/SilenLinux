@@ -9,8 +9,8 @@ booted.
 ## Verified
 
 - The build repo, SPK and packages matched the OpenCode handoff at the start.
-  The local Fedora archive resolved to
-  `3632d242810a35f51d5b8d37dc0bf6ae34d34e43` and was left untouched.
+  The local Fedora archive and its private GitHub backup both resolved to
+  `3632d242810a35f51d5b8d37dc0bf6ae34d34e43`. Both were checked read-only.
 - SPK reads Zstandard tar packages and checks metadata, paths and SHA-256
   manifests. It syncs signed indexes over HTTPS and rejects invalid signatures
   and rollbacks against the cached serial.
