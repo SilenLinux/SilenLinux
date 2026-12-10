@@ -1,7 +1,26 @@
 fetch https://www.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.xz \
     fbd62a100ab7bb8746ba0661255c3c48185b1e9021507c624da01fbc696330ec sha256sum
+fetch https://www.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.2.tar.xz \
+    5a5d5073070cc7e0c7a7a3c6ec2a0e1780850c8b47b3e3892226b93ffcb9cb54 sha256sum
 fetch https://codeload.github.com/systemd/systemd/tar.gz/refs/tags/v262.2 \
     116432ee9dce9bfef4c7da7963c6de41899ab44197f2876ee99545707a5c7c1f sha256sum
+
+fetch https://ftp.gnu.org/gnu/findutils/findutils-4.10.0.tar.xz \
+    1387e0b67ff247d2abde998f90dfbf70c1491391a59ddfecb8ae698789f0a4f5 sha256sum
+fetch https://ftp.gnu.org/gnu/grep/grep-3.12.tar.xz \
+    2649b27c0e90e632eadcd757be06c6e9a4f48d941de51e7c0f83ff76408a07b9 sha256sum
+fetch https://ftp.gnu.org/gnu/sed/sed-4.10.tar.xz \
+    b8e72182b2ec96a3574e2998c47b7aaa64cc20ce000d8e9ac313cc07cecf28c7 sha256sum
+fetch https://ftp.gnu.org/gnu/gawk/gawk-5.4.1.tar.xz \
+    07f6f7342b7febe4313fc2c2542ad93d64fe20ad8717200109f105a826f5fd37 sha256sum
+fetch https://ftp.gnu.org/gnu/cpio/cpio-2.15.tar.bz2 \
+    937610b97c329a1ec9268553fb780037bcfff0dcffe9725ebc4fd9c1aa9075db sha256sum
+fetch https://ftp.gnu.org/gnu/gzip/gzip-1.15.tar.xz \
+    9aa0cc780dec156b8282844833b342ab7cb08c25d2cd9a1869cdd0df31deff48 sha256sum
+fetch https://sourceware.org/ftp/lvm2/LVM2.2.03.31.tgz \
+    254131e28b22d55531d211886afbfdc219e77a4df802e3ec9b66d889ff22bf6d0a6c2df9c5ff017592d92e1dce0f658a6628fb321c1e90152ff7257492218242
+fetch https://codeload.github.com/dracut-ng/dracut/tar.gz/refs/tags/113 \
+    a476ed20c8675ab6fd760a8210b2393afca0321d411747f3976f54fbb4b436b3 sha256sum
 
 podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
     --userns=keep-id --user "$(id -u):$(id -g)" -v "$work:/work:z" -w /work \
@@ -16,16 +35,16 @@ export PKG_CONFIG_LIBDIR="$sysroot/usr/lib/pkgconfig:$sysroot/usr/share/pkgconfi
 
 scratch="$(mktemp -d /work/runtime-build-XXXXXXXX)"
 trap 'printf "Runtime build files: %s\n" "$scratch"' ERR
-if [[ ! -x "$sysroot/usr/bin/mount" ]]; then
+if [[ ! -x "$sysroot/usr/bin/getopt" ]]; then
     tar -xf /work/sources/util-linux-2.42.4.tar.xz -C "$scratch"
     (
         cd "$scratch/util-linux-2.42.4"
         CC="$target-gcc" CFLAGS='-O2 -g0' ./configure \
             --prefix=/usr --bindir=/usr/bin --sbindir=/usr/bin --libdir=/usr/lib \
             --host="$target" --build="$(./config.guess)" \
-            --disable-all-programs --enable-libmount --enable-libblkid --enable-libsmartcols \
-            --enable-mount --enable-agetty --enable-switch_root --enable-usrdir-path \
-            --without-pam --without-selinux --without-systemd --without-udev --without-python \
+            --enable-usrdir-path --disable-asciidoc --disable-libpam \
+            --disable-login --disable-chfn-chsh --disable-su --disable-runuser \
+            --without-selinux --without-systemd --without-udev --without-python \
             --disable-nls --disable-makeinstall-chown --disable-makeinstall-setuid
         make -j"$jobs"
         make DESTDIR="$sysroot" install
@@ -34,11 +53,7 @@ fi
 "$sysroot/lib64/ld-linux-x86-64.so.2" --inhibit-cache \
     --library-path "$sysroot/usr/lib" "$sysroot/usr/bin/mount" --version
 
-if [[ ! -x "$sysroot/usr/lib/systemd/systemd" ]]; then
-    command -v gperf >/dev/null || { printf 'Rebuild the development image with gperf\n' >&2; exit 1; }
-    python3 -c 'import jinja2'
-    tar -xf /work/sources/v262.2 -C "$scratch"
-    cat > "$scratch/silen.ini" <<'MESON'
+cat > "$scratch/silen.ini" <<'MESON'
 [binaries]
 c = '/work/tools/bin/x86_64-silen-linux-gnu-gcc'
 ar = '/work/tools/bin/x86_64-silen-linux-gnu-ar'
@@ -59,17 +74,73 @@ needs_exe_wrapper = true
 [built-in options]
 c_args = ['-O2', '-g0']
 MESON
+if [[ ! -x "$sysroot/usr/bin/depmod" ]]; then
+    tar -xf /work/sources/kmod-34.2.tar.xz -C "$scratch"
+    meson setup "$scratch/kmod" "$scratch/kmod-34.2" --cross-file="$scratch/silen.ini" \
+        --prefix=/usr --libdir=lib --sbindir=bin --buildtype=release \
+        -Dzstd=disabled -Dxz=disabled -Dzlib=disabled -Dopenssl=disabled \
+        -Dmanpages=false -Dbashcompletiondir=no -Dfishcompletiondir=no -Dzshcompletiondir=no
+    ninja -C "$scratch/kmod" -j"$jobs"
+    DESTDIR="$sysroot" meson install -C "$scratch/kmod" --no-rebuild
+fi
+"$sysroot/lib64/ld-linux-x86-64.so.2" --inhibit-cache \
+    --library-path "$sysroot/usr/lib" "$sysroot/usr/bin/kmod" --version
+
+if [[ ! -f "$sysroot/.systemd-with-kmod" ]]; then
+    command -v gperf >/dev/null || { printf 'Rebuild the development image with gperf\n' >&2; exit 1; }
+    python3 -c 'import jinja2'
+    tar -xf /work/sources/v262.2 -C "$scratch"
     meson setup "$scratch/build" "$scratch/systemd-262.2" --cross-file="$scratch/silen.ini" \
         --prefix=/usr --libdir=lib --sbindir=bin --sysconfdir=/etc --localstatedir=/var \
         -Dmode=release -Dvcs-tag=false -Dauto_features=disabled -Dtranslations=false -Dtests=false \
         -Dman=disabled -Dhtml=disabled -Defi=false -Dtpm=false -Ddefault-dns-over-tls=no \
         -Ddns-over-tls=false -Dnetworkd=true -Dresolve=true -Dlogind=false -Dlibmount=enabled \
-        -Dblkid=enabled -Dinstall-sysconfdir=true -Dhwdb=false -Dfirstboot=false
+        -Dblkid=enabled -Dkmod=enabled -Dinstall-sysconfdir=true -Dhwdb=false -Dfirstboot=false
     ninja -C "$scratch/build" -j"$jobs"
     DESTDIR="$sysroot" meson install -C "$scratch/build" --no-rebuild
+    touch "$sysroot/.systemd-with-kmod"
 fi
 "$sysroot/lib64/ld-linux-x86-64.so.2" --inhibit-cache \
     --library-path "$sysroot/usr/lib/systemd:$sysroot/usr/lib" "$sysroot/usr/lib/systemd/systemd" --version
+for source in findutils-4.10.0.tar.xz grep-3.12.tar.xz sed-4.10.tar.xz gawk-5.4.1.tar.xz cpio-2.15.tar.bz2 gzip-1.15.tar.xz; do
+    directory="${source%.tar.*}"
+    program="${directory%-*}"
+    [[ "$program" != findutils ]] || program=find
+    [[ -x "$sysroot/usr/bin/$program" ]] && continue
+    tar -xf "/work/sources/$source" -C "$scratch"
+    (
+        cd "$scratch/$directory"
+        CC="$target-gcc" CFLAGS='-O2 -g0 -std=gnu17' ./configure \
+            --prefix=/usr --host="$target" --disable-nls
+        make -j"$jobs"
+        make DESTDIR="$sysroot" install
+    )
+done
+
+if [[ ! -x "$sysroot/usr/bin/dmsetup" ]]; then
+    tar -xf /work/sources/LVM2.2.03.31.tgz -C "$scratch"
+    (
+        cd "$scratch/LVM2.2.03.31"
+        CC="$target-gcc" CFLAGS='-O2 -g0 -std=gnu17' ./configure \
+            --prefix=/usr --bindir=/usr/bin --sbindir=/usr/bin --libdir=/usr/lib --sysconfdir=/etc \
+            --host="$target" --disable-selinux --disable-readline --disable-nls \
+            --disable-udev_sync --disable-udev_rules --disable-dmeventd
+        make -j"$jobs" device-mapper
+        make DESTDIR="$sysroot" install_device-mapper
+    )
+fi
+
+if [[ ! -x "$sysroot/usr/bin/dracut" ]]; then
+    tar -xf /work/sources/113 -C "$scratch"
+    (
+        cd "$scratch/dracut-113"
+        export CC="$target-gcc" CFLAGS='-O2 -g0 -std=gnu17'
+        ./configure --prefix=/usr --sysconfdir=/etc --sbindir=/usr/bin \
+            --disable-documentation --disable-dracut-cpio
+        make -j"$jobs"
+        make DESTDIR="$sysroot" install
+    )
+fi
 rm -rf -- "$scratch"
 BUILD
 
@@ -80,6 +151,8 @@ fetch https://github.com/besser82/libxcrypt/releases/download/v4.5.2/libxcrypt-4
     71513a31c01a428bccd5367a32fd95f115d6dac50fb5b60c779d5c7942aec071 sha256sum
 fetch https://github.com/shadow-maint/shadow/releases/download/4.20.4/shadow-4.20.4.tar.xz \
     639d03cd7821b4086deba50485a1b8041acbb0d1d3c33c20ebd4708e0eeb9bc7 sha256sum
+fetch https://www.sudo.ws/dist/sudo-1.9.17p2.tar.gz \
+    4a38a1ab3adb1199257edc2a7c4a2bd714665eb605b04368843b06dada2cfcfb sha256sum
 
 podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
     --userns=keep-id --user "$(id -u):$(id -g)" -v "$work:/work:z" -w /work \
@@ -115,20 +188,36 @@ if [[ ! -x "$sysroot/usr/bin/login" ]]; then
         make DESTDIR="$sysroot" install
     )
 fi
+if [[ ! -x "$sysroot/usr/bin/sudo" ]]; then
+    tar -xf /work/sources/sudo-1.9.17p2.tar.gz -C "$scratch"
+    (
+        cd "$scratch/sudo-1.9.17p2"
+        ./configure --prefix=/usr --sbindir=/usr/bin --libdir=/usr/lib --sysconfdir=/etc \
+            --host="$target" --without-pam --without-selinux --without-ldap \
+            --without-sssd --without-sendmail --disable-log-server --disable-nls \
+            --with-sudoers-uid=0 --with-sudoers-gid=0
+        make -j"$jobs"
+        make DESTDIR="$sysroot" install_uid="$(id -u)" install_gid="$(id -g)" install
+    )
+fi
 "$sysroot/lib64/ld-linux-x86-64.so.2" --inhibit-cache --library-path "$sysroot/usr/lib" \
     --list "$sysroot/usr/bin/login" | grep 'libcrypt.so.1'
 rm -rf -- "$scratch"
 BUILD
 
+. "$project/bootstrap/terminal.sh"
+
 root="$out/rootfs"
 [[ "$(realpath -m -- "$root")" == "$root" ]] || die "unsafe root filesystem path"
 runtime="$(mktemp -d "$work/rootfs-XXXXXXXX")"
 trap 'printf "Root assembly files: %s\n" "$runtime"' ERR
-install -d "$runtime/root/"{boot,dev,etc/spk,home,proc,root,run,sys,tmp,usr/bin,usr/lib,var/cache,var/lib}
-chmod 1777 "$runtime/root/tmp"
-for dir in bin lib share; do
+install -d "$runtime/root/"{boot,dev,etc/spk,home,proc,root,run,sys,tmp,usr/bin,usr/lib,var/cache,var/lib,var/tmp}
+chmod 1777 "$runtime/root/"{tmp,var/tmp}
+for dir in bin lib libexec share; do
+    [[ -d "$work/sysroot/usr/$dir" ]] || continue
     cp -a -- "$work/sysroot/usr/$dir" "$runtime/root/usr/"
 done
+cp -a -- "$work/sysroot/usr/sbin/." "$runtime/root/usr/bin/"
 cp -a -- "$work/sysroot/etc/." "$runtime/root/etc/"
 install -m755 "$out/work/spk" "$runtime/root/usr/bin/spk"
 install -m644 "$project/config/os-release" "$runtime/root/usr/lib/os-release"

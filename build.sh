@@ -43,8 +43,8 @@ Commands:
   spk         Compile the pinned SPK submodule
   packages    Build the first command-line packages with SPK
   installer   Build the Qt6 installer (implementation pending)
-  iso         Assemble the live ISO (or run iso smoke)
-  all         Run kernel, bootstrap, packages, and iso in order
+  iso         Build the live ISO (also available as make iso)
+  all         Build the live ISO and its prerequisites
   clean       Remove generated data under out/ only
   help        Show this help
 
@@ -171,18 +171,30 @@ cmd_installer() {
 }
 
 cmd_iso() {
+    (($# == 0)) || die "use make iso"
     log "stage: iso"
-    require_commands git tar
-    cmd_spk
-    run_component "$ISO_SCRIPT" "$@"
+    require_commands git tar podman curl gpg gpgv xz python3 flock sha256sum sha512sum
+    [[ "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] ||
+        die "rootless Podman is required"
+    (
+        flock 8
+        local image="${SILEN_DEV_IMAGE:-localhost/silen-dev:trixie}"
+        if ! podman run --rm --pull=never --network none --cap-drop=ALL \
+            --security-opt no-new-privileges "$image" \
+            bash -ec 'for tool in gperf xorriso mksquashfs mformat; do command -v "$tool" >/dev/null; done
+                      python3 -c "import jinja2"'; then
+            [[ -z "${SILEN_DEV_IMAGE:-}" ]] || die "development image $SILEN_DEV_IMAGE is missing or lacks build tools"
+            podman build --build-arg "USER_ID=$(id -u)" -t localhost/silen-dev:trixie \
+                -f "$PROJECT_ROOT/config/container/Containerfile" "$PROJECT_ROOT/config/container"
+        fi
+        cmd_bootstrap
+        cmd_kernel
+        run_component "$ISO_SCRIPT"
+    ) 8>"$OUT_DIR/work/live-iso.lock"
 }
 
 cmd_all() {
-    log "stage: all (kernel -> bootstrap -> packages -> iso)"
-    cmd_kernel
-    cmd_bootstrap
-    cmd_packages
-    cmd_iso
+    cmd_iso "$@"
 }
 
 cmd_clean() {

@@ -64,6 +64,6 @@ Meson 1.7, Ninja 1.12, Git 2.47, bison, flex, bc, cpio, zstd and pahole.
 - C and C++ compilers stay because the distro and the Qt6 installer need them.
 - CMake and Ninja stay for the installer and other native projects. SPK itself
   is Go and uses the standard Go build.
-- QEMU and OVMF run the diagnostic ISO boot tests.
+- QEMU and OVMF can boot the normal live ISO without using a host disk.
 - Don't install Fedora packages or copy the container libraries into the Silen
   rootfs.

@@ -1,13 +1,16 @@
 # Build
 
-Use the [development setup](development-environment.md) for rootless Podman.
+Install GNU Make, rootless Podman, Git, curl, GnuPG (including gpgv), XZ,
+Python 3, tar, Coreutils and util-linux (for flock). Rootless Podman must
+already work for your user. The live build creates the default development
+image if it is missing. See the [development setup](development-environment.md).
 Build products, logs and source caches go under `out/`.
 
 ```bash
 ./build.sh spk
 ./build.sh kernel
 ./build.sh bootstrap cross-binutils
-./build.sh iso smoke
+make iso
 ```
 
 `spk` compiles the pinned submodule and initializes it if needed. Set `GO`
@@ -23,9 +26,8 @@ systemd root in `out/rootfs/`. See [the bootstrap notes](../bootstrap/README.md)
 `packages` needs the sibling packages repo and a verified independent
 `SPK_BUILD_IMAGE` digest. The official build image is pending.
 
-`iso smoke` builds and runs a diagnostic kernel ISO in QEMU with OVMF.
-The live ISO also needs the independent root filesystem and its matching dracut
-initramfs. See [the ISO notes](../iso/README.md).
+`make iso` uses the independent root and asks Dracut to generate its initramfs
+for the selected kernel. See the [ISO notes](../iso/README.md) for runtime
+dependencies still in development.
 
-`all` runs kernel, bootstrap, packages and ISO in order. `clean` removes
-generated files under `out/`.
+`./build.sh clean` removes generated files under `out/`.

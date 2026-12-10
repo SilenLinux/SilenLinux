@@ -1,25 +1,39 @@
-# ISO
+# Live ISO
 
-`./build.sh iso smoke` creates a diagnostic UEFI ISO and boots it with QEMU and
-OVMF in the development container. It uses the Silen kernel and a small test
-initramfs. It verifies native SPK operations and runs signed repository
-tests over loopback. The image and serial log stay in `out/work/iso/`.
+Run `make iso`. The output is `out/iso/silen-linux-x86_64.iso` and
+`out/iso/silen-linux-x86_64.iso.sha256`. The image uses GRUB for UEFI and
+Dracut for loading the SquashFS root with a temporary writable overlay.
 
-The live image also requires the independent systemd root in `out/rootfs/`
-and a matching dracut live initramfs at `out/work/iso/initramfs-KERNELRELEASE.img`.
-`./build.sh iso` uses source-built GRUB and the pinned SPK submodule.
-Full live boot, login and networking tests are still pending.
+The live image includes Fastfetch, Vim, Nano and Tree. It currently uses
+systemd-networkd for wired DHCP. NetworkManager, Wi-Fi firmware and signed
+repository setup are still pending.
 
-Set `SILEN_SMOKE_APPS=1` to test local packages for glibc, ncurses, GNU
-Hello, Fastfetch, Tree, Vim and Nano in the diagnostic guest. Place one archive
-for each under `out/work/iso/smoke-packages/`. This test installs those
-packages into the guest and removes GNU Hello.
+## Test in a VM
 
-Run `make iso` to build and boot-test the diagnostic ISO. It builds the
-kernel first if no kernel package exists. After QEMU passes, it writes
-`out/iso/silen-diagnostic.iso` and its SHA-256 checksum. Set `JOBS` to
-control build parallelism. If several kernel versions are present, keep
-only the one you want to use in `out/packages/`.
+Attach the finished image as the boot CD in an x86_64 QEMU VM with OVMF.
+No virtual hard disk is required. With QEMU and OVMF installed, set
+`OVMF_CODE` and `OVMF_VARS` to the firmware and matching variable template
+provided by your distro. Test the same image produced by `make iso`:
 
-Run `make live-iso` for the Dracut-based live image once its prerequisites
-are available.
+```bash
+(cd out/iso && sha256sum -c silen-linux-x86_64.iso.sha256)
+vm_vars="$(mktemp out/work/ovmf-vars-XXXXXXXX)"
+cp "$OVMF_VARS" "$vm_vars"
+qemu-system-x86_64 -machine q35 -m 2048 -smp 2 \
+  -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
+  -drive "if=pflash,format=raw,file=$vm_vars" \
+  -cdrom out/iso/silen-linux-x86_64.iso -boot d -nic user,model=virtio-net-pci
+rm -f -- "$vm_vars"
+```
+
+The live console account is `silen`, with password `silen`. The root
+account is locked. Use `sudo` for administrator commands. The password
+and sudo access are only for the live image.
+
+Run `python3 iso/test-live.py "$OVMF_CODE" "$OVMF_VARS"` for the serial
+boot and login test. It starts the normal image and saves the boot log
+under `out/logs/`.
+
+The serial test checks systemd, login, writes to the overlay, the terminal
+apps, SPK listing, DNS, reboot and shutdown. Wireless hardware and signed
+repository checks are still pending.
