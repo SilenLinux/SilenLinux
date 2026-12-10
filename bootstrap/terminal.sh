@@ -9,6 +9,19 @@ fetch https://codeload.github.com/fastfetch-cli/fastfetch/tar.gz/refs/tags/2.72.
 fetch https://oldmanprogrammer.net/tar/tree/tree-2.2.1.tgz \
     68ac45dc78c0c311ada06200ffc3c285e74223ba208061f8d15ffac25e44b2ec sha256sum
 
+fetch https://ftp.gnu.org/gnu/tar/tar-1.35.tar.xz \
+    4d62ff37342ec7aed748535323930c7cf94acf71c3591882b26a7ea50f3edc16 sha256sum
+fetch https://ftp.gnu.org/gnu/diffutils/diffutils-3.12.tar.xz \
+    7c8b7f9fc8609141fdea9cece85249d308624391ff61dedaf528fcb337727dfd sha256sum
+fetch https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.bz2 \
+    68510a9bfaf7ab6b76d2020dcbe1500d8d242b2f5fcb1402e18d31e3b8b58273 sha256sum
+fetch https://github.com/facebook/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz \
+    2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8 sha256sum
+fetch https://www.greenwoodsoftware.com/less/less-710.tar.gz \
+    d1008fb78dcae1323ddab664bcb352a61f022b1b131bd8018548e021d975ec7a sha256sum
+fetch https://downloads.sourceforge.net/project/procps-ng/Production/procps-ng-4.0.6.tar.xz \
+    67bea6fbc3a42a535a0230c9e891e5ddfb4d9d39422d46565a2990d1ace15216 sha256sum
+
 podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
     --userns=keep-id --user "$(id -u):$(id -g)" -v "$work:/work:z" -w /work \
     "$image" bash -s -- "$jobs" <<'BUILD'
@@ -72,6 +85,31 @@ if [[ ! -x "$sysroot/usr/bin/tree" ]]; then
     make -C "$scratch/tree-2.2.1" -j"$jobs" CC="$CC"
     install -Dm755 "$scratch/tree-2.2.1/tree" "$sysroot/usr/bin/tree"
     install -Dm644 "$scratch/tree-2.2.1/LICENSE" "$sysroot/usr/share/licenses/tree/LICENSE"
+fi
+for archive in tar-1.35.tar.xz diffutils-3.12.tar.xz xz-5.8.5.tar.bz2 less-710.tar.gz procps-ng-4.0.6.tar.xz; do
+    directory="${archive%.tar.*}"
+    flags=()
+    case "$directory" in
+        diffutils-*) program=diff ;;
+        procps-ng-*) program=ps; flags=(--without-systemd --disable-numa) ;;
+        *) program="${directory%-*}" ;;
+    esac
+    [[ -x "$sysroot/usr/bin/$program" ]] && continue
+    tar -xf "/work/sources/$archive" -C "$scratch"
+    (
+        cd "$scratch/$directory"
+        ./configure --prefix=/usr --host="$target" --disable-nls "${flags[@]}"
+        make -j"$jobs"
+        make DESTDIR="$sysroot" install
+    )
+done
+if [[ ! -x "$sysroot/usr/bin/zstd" ]]; then
+    tar -xf /work/sources/zstd-1.6.0.tar.gz -C "$scratch"
+    (
+        cd "$scratch/zstd-1.6.0"
+        make -j"$jobs" CC="$CC" AR="$target-ar" PREFIX=/usr
+        make DESTDIR="$sysroot" CC="$CC" AR="$target-ar" PREFIX=/usr install
+    )
 fi
 for tool in nano vim fastfetch tree; do
     "$sysroot/lib64/ld-linux-x86-64.so.2" --inhibit-cache --library-path "$sysroot/usr/lib" \

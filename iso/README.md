@@ -4,7 +4,8 @@ Run `make iso`. The output is `out/iso/silen-linux-x86_64.iso` and
 `out/iso/silen-linux-x86_64.iso.sha256`. The image uses GRUB for UEFI and
 Dracut for loading the SquashFS root with a temporary writable overlay.
 
-The live image includes Fastfetch, Vim, Nano and Tree. It currently uses
+The live image includes Fastfetch, Vim, Nano, Tree, Less and
+tools for archives and processes. It currently uses
 systemd-networkd for wired DHCP. Use `ip`, `ping` and `curl` to check
 network access. NetworkManager, Wi-Fi firmware and signed repository setup
 are still pending.
@@ -32,11 +33,11 @@ account is locked. Use `sudo` for administrator commands. The password
 and sudo access are only for the live image.
 
 Run `python3 iso/test-live.py "$OVMF_CODE" "$OVMF_VARS"` for the serial
-boot and login test. It starts the normal image and saves the boot log
-under `out/logs/`.
+boot and login test. Add `--usb` to boot the same image as an emulated
+USB drive. Boot logs go under `out/logs/`.
 
 The serial test checks systemd, login, writes to the overlay, the terminal
-apps, SPK listing, DNS, reboot and shutdown. Add `--hello-package PATH`
+apps, archive tools, SPK listing, DNS, reboot and shutdown. Add `--hello-package PATH`
 with a self-contained GNU Hello SPK archive to also test DHCP, ping, HTTPS,
 and local package installation and removal. The test serves the archive
 through the VM host loopback interface.

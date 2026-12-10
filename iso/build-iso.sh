@@ -136,7 +136,7 @@ podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-
     "$image" bash -s -- "$jobs" <<'BUILD'
 set -euo pipefail
 mkdir -p cd/LiveOS
-mksquashfs root cd/LiveOS/squashfs.img -noappend -all-root -comp zstd -processors "$1"
+mksquashfs root cd/LiveOS/squashfs.img -noappend -all-root -no-xattrs -comp zstd -processors "$1"
 /work/grub/bin/grub-mkstandalone --directory=/work/grub/lib/grub/x86_64-efi --format=x86_64-efi \
     --fonts='' --locales='' --modules='part_gpt part_msdos iso9660 search search_label serial linux normal' \
     --output=cd/efi/boot/bootx64.efi "boot/grub/grub.cfg=grub.cfg"

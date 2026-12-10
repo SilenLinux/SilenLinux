@@ -15,6 +15,7 @@ from threading import Thread
 parser = argparse.ArgumentParser(description="Boot and test the normal Silen live ISO")
 parser.add_argument("ovmf_code", type=Path)
 parser.add_argument("ovmf_vars", type=Path)
+parser.add_argument("--usb", action="store_true", help="Boot the same ISO as a USB drive")
 parser.add_argument("--hello-package", type=Path, help="Local GNU Hello SPK archive")
 args = parser.parse_args()
 out = Path(__file__).resolve().parents[1] / "out"
@@ -22,6 +23,17 @@ image = out / "iso" / "silen-linux-x86_64.iso"
 subprocess.run(
     ["sha256sum", "-c", image.name + ".sha256"], cwd=image.parent, check=True
 )
+
+boot_media = ["-cdrom", str(image), "-boot", "d"]
+log_name = "live-serial.log"
+if args.usb:
+    boot_media = [
+        "-drive", f"if=none,id=live,format=raw,readonly=on,file={image}",
+        "-device", "qemu-xhci",
+        "-device", "usb-storage,drive=live,bootindex=1",
+    ]
+    log_name = "live-usb-serial.log"
+
 
 class PackageDownload(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -43,7 +55,7 @@ if args.hello_package:
 with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work") as tmp:
     vars_file = shutil.copyfile(args.ovmf_vars, Path(tmp) / "vars.fd")
     with (
-        (out / "logs" / "live-serial.log").open("wb") as log,
+        (out / "logs" / log_name).open("wb") as log,
         subprocess.Popen(
             [
                 "qemu-system-x86_64", "-machine", "q35", "-m", "2048",
@@ -51,7 +63,7 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 "-monitor", "none", "-drive",
                 f"if=pflash,format=raw,readonly=on,file={args.ovmf_code.resolve()}",
                 "-drive", f"if=pflash,format=raw,file={vars_file}",
-                "-cdrom", str(image), "-boot", "d", "-nic",
+                *boot_media, "-nic",
                 "user,model=virtio-net-pci",
             ],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -98,6 +110,16 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             )
             expect(b"SILEN_LIVE_OK")
             send(
+                b'printf "silen\\n" > live-test && tar -cf /tmp/live-test.tar live-test && '
+                b'tar -tf /tmp/live-test.tar | grep -Fx live-test && '
+                b'ps -p 1 -o comm= | grep -Fx systemd && less --version >/dev/null && '
+                b'test -s /tmp/live-test.tar && diff live-test live-test && '
+                b'xz -c live-test | xz -dc | cmp - live-test && '
+                b'zstd -qc live-test | zstd -qdc | cmp - live-test && '
+                b'rm live-test && printf "SILEN_TOOLS_%s\\n" OK'
+            )
+            expect(b"SILEN_TOOLS_OK")
+            send(
                 b'for attempt in {1..15}; do '
                 b'if getent ahostsv4 kernel.org; then printf "SILEN_DNS_%s\\n" OK; break; fi; '
                 b'sleep 1; done'
@@ -131,6 +153,6 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             if guest.poll() is None:
                 guest.kill()
 
-print("The live ISO passed the UEFI, login, overlay, terminal apps, SPK, DNS, reboot and poweroff checks.")
+print("The live ISO passed the UEFI, login, overlay, terminal tools, SPK, DNS, reboot and poweroff checks.")
 if args.hello_package:
     print("The live ISO also passed the DHCP, ping, HTTPS and local GNU Hello package checks.")
