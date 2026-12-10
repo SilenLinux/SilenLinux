@@ -9,7 +9,7 @@ image="${SILEN_DEV_IMAGE:-localhost/silen-dev:trixie}"
 jobs="${JOBS:-$(nproc)}"
 die() { printf 'iso: %s\n' "$*" >&2; exit 1; }
 
-(($# == 0)) || die "use make iso"
+[[ "${1:-standard}" == standard ]] || die "graphics packages for $1 are pending"
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer"
 [[ "$(realpath -m -- "$root")" == "$root" ]] || die "unsafe root filesystem path"
 [[ -f "$root/usr/lib/systemd/systemd" && -x "$root/usr/bin/bash" ]] ||
@@ -74,6 +74,25 @@ cd /work
 rm -rf -- "$scratch"
 BUILD
 fi
+name=silen-linux-x86_64.iso
+stamp="$work/$name.inputs"
+hash_tree() {
+    tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner "$@" -cf - . |
+        sha256sum | cut -d' ' -f1
+}
+inputs="$( {
+    hash_tree -C "$root"
+    sha256sum "$kernel" "$out/work/spk" "$project/iso/build.sh" "$project/config/fastfetch/"*
+    hash_tree -C "$work/grub"
+    podman image inspect --format '{{.Id}}' "$image"
+} | sha256sum | cut -d' ' -f1)"
+if [[ -f "$stamp" && "$(cat "$stamp")" == "$inputs" && -f "$out/iso/$name" &&
+      -f "$out/iso/$name.sha256" &&
+      "$(cat "$out/iso/$name.sha256")" == "$(cd -- "$out/iso"; sha256sum "$name")" ]]; then
+    printf 'Using %s/iso/%s\n' "$out" "$name"
+    exit
+fi
+
 shopt -s nullglob
 scratch="$(mktemp -d "$work/live-XXXXXXXX")"
 trap 'printf "ISO build files: %s\n" "$scratch"' ERR
@@ -113,13 +132,32 @@ images=("$scratch/root/boot"/vmlinuz-*)
 install -m644 "${images[0]}" "$scratch/cd/boot/vmlinuz"
 release="${images[0]##*/vmlinuz-}"
 [[ -d "$scratch/root/usr/lib/modules/$release" ]] || die "modules for $release are missing"
-podman run --rm --network none --cap-drop=ALL --security-opt no-new-privileges \
-    --env DRACUT_NO_MKNOD=1 --entrypoint /usr/bin/dracut -v "$scratch/cd/boot:/output:Z" \
-    --rootfs "$scratch/root:O" \
-    --force --no-hostonly --no-hostonly-cmdline --no-early-microcode --gzip --add dmsquash-live \
-    --kver "$release" /output/initramfs.img ||
-    die "Dracut failed for $release"
-[[ -s "$scratch/cd/boot/initramfs.img" ]] || die "Dracut did not produce an initramfs"
+dracut_args=(--force --no-hostonly --no-hostonly-cmdline --no-early-microcode --gzip --add dmsquash-live)
+initramfs_key="$( {
+    hash_tree --exclude=./etc/xdg/fastfetch --exclude=./usr/share/silen \
+        --exclude=./var/lib/spk --exclude=./usr/bin/spk -C "$scratch/root"
+    printf '%s\n' "$release" "${dracut_args[@]}"
+} | sha256sum | cut -d' ' -f1)"
+cache="$out/cache/initramfs"
+[[ "$(realpath -m -- "$cache")" == "$cache" ]] || die "unsafe initramfs cache path"
+install -d "$cache"
+initramfs="$cache/$initramfs_key.img"
+if [[ -s "$initramfs" && -f "$initramfs.sha256" &&
+      "$(cat "$initramfs.sha256")" == "$(sha256sum < "$initramfs")" ]]; then
+    printf 'Using Dracut initramfs for %s\n' "$release"
+    cp -- "$initramfs" "$scratch/cd/boot/initramfs.img"
+else
+    printf 'Building Dracut initramfs for %s\n' "$release"
+    podman run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
+        --env DRACUT_NO_MKNOD=1 --entrypoint /usr/bin/dracut -v "$scratch/cd/boot:/output:Z" \
+        --rootfs "$scratch/root:O" "${dracut_args[@]}" --kver "$release" /output/initramfs.img ||
+        die "Dracut failed for $release"
+    [[ -s "$scratch/cd/boot/initramfs.img" ]] || die "Dracut did not produce an initramfs"
+    cp -- "$scratch/cd/boot/initramfs.img" "$scratch/initramfs.img"
+    sha256sum < "$scratch/initramfs.img" > "$scratch/initramfs.sha256"
+    mv -T -- "$scratch/initramfs.img" "$initramfs"
+    mv -T -- "$scratch/initramfs.sha256" "$initramfs.sha256"
+fi
 cat > "$scratch/grub.cfg" <<GRUB
 serial --unit=0 --speed=115200
 terminal_output console serial
@@ -149,8 +187,9 @@ xorriso -as mkisofs -V SILEN_LIVE -e efi.img -no-emul-boot -append_partition 2 0
 sha256sum "$name" > "$name.sha256"
 BUILD
 
-name=silen-linux-x86_64.iso
+printf '%s\n' "$inputs" > "$scratch/inputs"
 mv -T -- "$scratch/$name" "$out/iso/$name"
 mv -T -- "$scratch/$name.sha256" "$out/iso/$name.sha256"
+mv -T -- "$scratch/inputs" "$stamp"
 rm -rf -- "$scratch"
 printf 'ISO assembled at %s/iso/%s\n' "$out" "$name"

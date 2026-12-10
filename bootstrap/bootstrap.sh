@@ -32,6 +32,9 @@ fetch() {
     printf '%s  %s\n' "$digest" "$source" | "$verifier" -c -
 }
 
+if [[ ! -f "$work/tools/.binutils-source" || ( "$stage" != cross-binutils && ! -f "$work/tools/.gcc-source" ) ]]; then
+    "$project/bootstrap/environment.sh" resources 12
+fi
 archive=binutils-2.47.tar.xz
 sha512=3126a1064374d8da40d4d70630c204ed1e75d542c447d53fca9778c7ceff095c28e9b445e15a313fef9729082d7966471ee6b5b715d479aa6d568528743e1d98
 fetch "https://sourceware.org/pub/binutils/releases/$archive" "$sha512"
@@ -57,9 +60,11 @@ test_tools() {
 }
 if [[ -f tools/.binutils-source && "$(<tools/.binutils-source)" == "$digest" ]]; then
     test_tools /work/tools
+    printf 'Using cross Binutils\n'
     exit
 fi
 [[ ! -e tools && ! -L tools ]] || { printf 'Existing toolchain has a different source pin\n' >&2; exit 1; }
+printf 'Building cross Binutils\n'
 scratch="$(mktemp -d /work/binutils-build-XXXXXXXX)"
 trap 'printf "Binutils build files: %s\n" "$scratch"' ERR
 tar -xf "sources/$archive" -C "$scratch"
@@ -100,9 +105,11 @@ export PATH="/work/tools/bin:$PATH"
 
 if [[ -f tools/.gcc-source && "$(<tools/.gcc-source)" == "$digest" ]]; then
     "$target-gcc" -dumpmachine | grep -Fx "$target"
+    printf 'Using cross GCC\n'
     exit
 fi
 [[ ! -e tools/.gcc-source ]] || { printf 'Cross GCC has a different source pin\n' >&2; exit 1; }
+printf 'Building cross GCC\n'
 scratch="$(mktemp -d /work/gcc-build-XXXXXXXX)"
 trap 'printf "GCC build files: %s\n" "$scratch"' ERR
 tar -xf sources/gcc-16.2.0.tar.xz -C "$scratch"
@@ -137,29 +144,17 @@ BUILD
 printf 'Cross GCC available in %s/tools\n' "$work"
 [[ "$stage" != cross-gcc ]] || exit 0
 
-"$project/build.sh" spk
-shopt -s nullglob
-kernels=("$out/packages"/linux-[0-9]*-1-x86_64.spk)
-headers=("$out/packages"/linux-headers-[0-9]*-1-x86_64.spk)
-(("${#kernels[@]}" == 1 && "${#headers[@]}" == 1)) ||
-    die "build one kernel and header package with ./build.sh kernel first"
-version="${kernels[0]##*/}"
-version="${version#linux-}"
-[[ "${headers[0]##*/}" == "linux-headers-$version" ]] || die "kernel and header versions differ"
-
 if [[ ! -f "$work/sysroot/.glibc-source" ]]; then
-    header_stage="$(mktemp -d "$work/headers-XXXXXXXX")"
-    cp -- "${headers[0]}" "$header_stage/"
-    header_archive="$header_stage/${headers[0]##*/}"
-    [[ "$("$out/work/spk" verify "$header_archive")" == "${headers[0]##*/}" ]] ||
-        die "invalid kernel header package"
+    read -r version < "$out/work/kernel/selected"
+    [[ "$version" =~ ^[1-9][0-9]*\.[0-9]+(\.[0-9]+)?$ ]] || die "invalid kernel version"
+    header_archive="$out/packages/linux-headers-$version-1-x86_64.spk"
+    "$out/work/spk" verify "$header_archive" || die "invalid kernel header package"
     install -d "$work/sysroot/usr/include" "$work/sysroot/usr/lib" "$work/sysroot/etc"
     tar --zstd -xf "$header_archive" --no-same-owner --no-same-permissions \
         --strip-components=3 -C "$work/sysroot/usr/include" --wildcards 'root/usr/include/*'
     for spec in bin:usr/bin sbin:usr/bin lib:usr/lib lib64:usr/lib usr/lib64:lib; do
         [[ -L "$work/sysroot/${spec%%:*}" ]] || ln -s "${spec#*:}" "$work/sysroot/${spec%%:*}"
     done
-    rm -rf -- "$header_stage"
 fi
 
 glibc=glibc-2.44.tar.xz
@@ -195,9 +190,11 @@ TEST
 }
 if [[ -f sysroot/.glibc-source && "$(<sysroot/.glibc-source)" == "$digest" ]]; then
     check_glibc
+    printf 'Using cross glibc\n'
     exit
 fi
 [[ ! -e sysroot/.glibc-source ]] || { printf 'Cross glibc has a different source pin\n' >&2; exit 1; }
+printf 'Building cross glibc\n'
 scratch="$(mktemp -d /work/glibc-build-XXXXXXXX)"
 trap 'printf "glibc build files: %s\n" "$scratch"' ERR
 tar -xf "sources/$archive" -C "$scratch"

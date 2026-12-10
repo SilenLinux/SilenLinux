@@ -1,33 +1,50 @@
-# Build
+# Build Silen
 
-Install GNU Make, rootless Podman, Git, curl, GnuPG (including gpgv), XZ,
-Python 3, tar, Coreutils and util-linux (for flock). Rootless Podman must
-already work for your user. The live build creates the default development
-image if it is missing. See the [development setup](development-environment.md).
-Build products, logs and source caches go under `out/`.
+Install GNU Make, Bash, Git, rootless Podman, curl, GnuPG with gpgv,
+Python 3, tar, XZ, Zstandard, Coreutils and util-linux with flock. The
+first build prepares the development container and compiles the independent
+system. Later builds reuse valid artifacts. Set `JOBS=4` to choose the
+number of compile jobs. The default uses available memory and CPU cores.
 
 ```bash
-./build.sh spk
-./build.sh kernel
-./build.sh bootstrap cross-binutils
 make iso
+make kernel
+make kernel VERSION=7.3.8
+make kernel REBUILD=1
+make bootstrap
+make spk
+make help
 ```
 
-`spk` compiles the pinned submodule and initializes it if needed. Set `GO`
-to a Go executable or use the Go toolchain in the development image.
+`make kernel` checks kernel.org for the latest stable version. `make iso`
+reuses the selected version unless you set `VERSION`. Kernel and header
+packages go in `out/packages/`. The builder verifies the upstream signature
+and the cached packages. Both the ISO and the Dracut initramfs have their own
+cache checks.
 
-`kernel` builds the latest stable kernel and its headers from verified upstream
-sources. Use `--version VERSION` for another stable release. Set `JOBS` for
-parallel jobs and `SILEN_KEEP_WORK=1` to keep successful kernel work directories.
+`make clean` removes temporary build files and obsolete images. It keeps
+the current ISO, source downloads, toolchain, binary packages and logs.
+`make distclean` removes all of `out/`, including the reusable artifacts.
 
-`bootstrap` builds the cross toolchain and assembles the independent
-systemd root in `out/rootfs/`. See [the bootstrap notes](../bootstrap/README.md).
+The development image uses the pinned base in `config/Containerfile`. Its
+tools compile the independent Silen sysroot. A future independent package
+build image will use Silen libraries and tools. Use `make packages` with
+a verified independent `SPK_BUILD_IMAGE` digest. The official image is
+still pending.
 
-`packages` needs the sibling packages repo and a verified independent
-`SPK_BUILD_IMAGE` digest. The official build image is pending.
+## Boot in a VM
 
-`make iso` uses the independent root and asks Dracut to generate its initramfs
-for the selected kernel. See the [ISO notes](../iso/README.md) for runtime
-dependencies still in development.
+The ISO uses UEFI. Secure Boot signing is pending. With QEMU and OVMF
+available, point `OVMF_CODE` and `OVMF_VARS` to the firmware and its
+matching variable template. The test copies the template and attaches
+the ISO without a hard disk.
 
-`./build.sh clean` removes generated files under `out/`.
+```bash
+(cd out/iso && sha256sum -c silen-linux-x86_64.iso.sha256)
+python3 iso/test-live.py "$OVMF_CODE" "$OVMF_VARS"
+```
+
+Use `--usb` to test the same image as an emulated USB drive. Add
+`--hello-package PATH` with a self-contained GNU Hello SPK archive
+to check DHCP, HTTPS and the live package install and removal. Boot
+logs are saved under `out/logs/`.

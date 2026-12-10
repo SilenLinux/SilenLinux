@@ -9,24 +9,9 @@ jobs="${JOBS:-$(nproc)}"
 
 die() { printf 'silen-kbuild: %s\n' "$*" >&2; exit 1; }
 
-case "${1:-latest}" in
-    help|-h|--help)
-        printf '%s\n' 'Usage: silen-kbuild [latest | --version VERSION | clean]'
-        exit
-        ;;
-    latest|clean) (($# <= 1)) || die "unexpected argument" ;;
-    --version) (($# == 2)) || die "--version requires VERSION" ;;
-    *) die "unknown command $1" ;;
-esac
-[[ "$(realpath -m -- "$work")" == "$project/out/work/kernel" ]] || die "unsafe work path"
-mkdir -p "$out/work"
-exec 9>"$out/work/kernel.lock"
-flock 9
-if [[ "${1:-}" == clean ]]; then
-    rm -rf -- "$work"
-    exit
-fi
-[[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer"
+mode="${1:-latest}"
+[[ "$mode" == selected || "$mode" == latest ]] || die "use make kernel"
+[[ "${REBUILD:-0}" == 0 || "$REBUILD" == 1 ]] || die "REBUILD must be 0 or 1"
 for dir in "$work/sources" "$out/logs" "$out/packages"; do
     [[ "$(realpath -m -- "$dir")" == "$dir" ]] || die "unsafe directory $dir"
     mkdir -p -- "$dir"
@@ -42,7 +27,12 @@ download() {
     mv -T -- "$dest.part" "$dest"
 }
 
-if [[ "${1:-latest}" == latest ]]; then
+version="${VERSION:-}"
+if [[ -z "$version" && "$mode" == selected && -f "$work/selected" ]]; then
+    read -r version < "$work/selected"
+    [[ -n "$version" ]] || die "empty kernel selection"
+fi
+if [[ -z "$version" ]]; then
     version="$(curl -fLSs --proto '=https' --proto-redir '=https' https://www.kernel.org/releases.json |
         python3 -c '
 import json, re, sys
@@ -51,28 +41,38 @@ versions = (r["version"] for r in json.load(sys.stdin)["releases"]
 print(max((v for v in versions if re.fullmatch(r"[1-9][0-9]*\.[0-9]+(\.[0-9]+)?", v)),
           key=lambda v: tuple(map(int, v.split(".")))))
 ')"
-else
-    version="$2"
 fi
 [[ "$version" =~ ^[1-9][0-9]*\.[0-9]+(\.[0-9]+)?$ ]] || die "invalid stable version $version"
 package="linux-$version-1-x86_64.spk"
 headers="linux-headers-$version-1-x86_64.spk"
-"$project/build.sh" spk
-recipe="$(sha256sum "$project/kernel/silen-kbuild" "$project/kernel/config" | sha256sum | cut -d' ' -f1)"
+compiler="$(podman run --rm --pull=never --network none --cap-drop=ALL \
+    --security-opt no-new-privileges "$image" bash -ec '
+        sha256sum "$(command -v gcc)" "$(gcc -print-prog-name=cc1)" \
+            "$(command -v ld)" "$(command -v as)"
+        make --version
+        pahole --version
+    ')"
+recipe="$( { sha256sum < "$project/kernel/build.sh"; sha256sum < "$project/kernel/config"; printf '%s\n' "$compiler"; } |
+    sha256sum | cut -d' ' -f1)"
 stamp="$work/linux-$version.sha256"
+package_checksums() {
+    (cd -- "$out/packages"; sha256sum "$package" "$headers")
+}
 select_kernel() {
     printf '%s\n' "$version" > "$work/selected.tmp"
     mv -T -- "$work/selected.tmp" "$work/selected"
 }
 
-if [[ -f "$stamp" && "$(head -n1 "$stamp")" == "$recipe" ]] &&
-    (cd -- "$out/packages"; tail -n +2 "$stamp" | sha256sum --status -c - &&
-        "$out/work/spk" verify "$package" && "$out/work/spk" verify "$headers"); then
+if [[ "${REBUILD:-0}" != 1 && -f "$stamp" && "$(head -n1 "$stamp")" == "$recipe" &&
+      -f "$out/packages/$package" && -f "$out/packages/$headers" &&
+      "$(tail -n +2 "$stamp")" == "$(package_checksums)" ]] &&
+    "$out/work/spk" verify "$out/packages/$package" && "$out/work/spk" verify "$out/packages/$headers"; then
     select_kernel
     printf 'Using verified Linux %s packages\n' "$version"
     exit
 fi
 printf 'Building Linux %s\n' "$version"
+"$project/bootstrap/environment.sh" resources 8
 archive="linux-$version.tar"
 url="https://cdn.kernel.org/pub/linux/kernel/v${version%%.*}.x"
 download "$url/$archive.xz" "$work/sources/$archive.xz"
@@ -168,7 +168,7 @@ for name in linux linux-headers; do
 done
 {
     printf '%s\n' "$recipe"
-    (cd -- "$out/packages"; sha256sum "$package" "$headers")
+    package_checksums
 } > "$build/packages.sha256"
 mv -T -- "$build/packages.sha256" "$stamp"
 select_kernel

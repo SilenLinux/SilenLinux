@@ -3,17 +3,24 @@
 Silen is an independent rolling release Linux distro focused on simplicity.
 It targets x86_64 PCs with UEFI.
 
+Reliable by default. Powerful when you want it.
+
+Install the [host build tools](docs/build.md), then run
+
 ```bash
 git clone --recurse-submodules https://github.com/SilenLinux/SilenLinux.git
 cd SilenLinux
 make iso
 ```
 
-See the [build guide](docs/build.md) for host requirements and the
-[ISO notes](iso/README.md) for the current build status. A successful build
-writes the image and its SHA-256 checksum to `out/iso/`.
+The build saves the ISO and its SHA-256 checksum under `out/iso/`.
+Later builds reuse compiled components.
 
-Log in to the live console as `silen` with password `silen`. Run
-`sudo spk ls` to see registered packages, `sudo spk get ./NAME.spk`
-to install a local archive, and `sudo spk rm NAME` to remove it. Recipes
-live in the [packages repo](https://github.com/SilenLinux/packages).
+Log in to the live console as `silen` with password `silen`. The root
+account is locked. Use `sudo` for administrator commands. Wired DHCP is
+available. NetworkManager, Wi-Fi, COSMIC and the NVIDIA profiles are in
+development. Secure Boot signing is pending.
+
+Use `sudo spk ls` to list registered packages and `sudo spk get ./NAME.spk`
+to install a local archive. Live changes are temporary. See the
+[package guide](docs/packages.md) and [architecture](docs/architecture.md).
