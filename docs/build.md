@@ -10,20 +10,22 @@ error.
 ./build.sh bootstrap
 ./build.sh kernel [args]
 ./build.sh packages
+./build.sh installer
 ./build.sh iso
 ./build.sh all
 ./build.sh clean
 ./build.sh help
 ```
 
-The build stages aren't written yet. Only help, clean and the kernel argument
-parser work.
+The build stages aren't written yet. Only help, clean, the kernel argument
+parser and the installer tool check work.
 
 - `bootstrap` runs `bootstrap/bootstrap.sh`
-- `kernel` runs `kernel/silen-kbuild` and defaults to `latest`
+- `kernel` runs `kernel/silen-kbuild` and defaults to the latest stable kernel
 - `packages` needs a working `spk build`, which doesn't exist yet
+- `installer` runs `installer/build-installer.sh`
 - `iso` runs `iso/build-iso.sh`
-- `all` runs the four build stages in order and stops at the first failure
+- `all` runs the stages in order and stops at the first failure
 - `clean` removes only the generated dirs under `out/`
 
 ## Output
@@ -31,7 +33,8 @@ parser work.
 ```text
 out/work/       scratch builds and kernel work
 out/rootfs/     base rootfs
-out/packages/   .spk files
+out/packages/   .spk files and repository index
+out/installer/  installer build files
 out/iso/        images and manifests
 out/logs/       logs
 ```

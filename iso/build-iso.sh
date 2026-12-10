@@ -24,7 +24,7 @@ die() {
     exit 1
 }
 
-log "Silen Linux 2.0 ISO stage"
+log "Silen Linux ISO stage"
 log "project root: $PROJECT_ROOT"
 
 for tool in xorriso mksquashfs grub-mkrescue; do

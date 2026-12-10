@@ -1,18 +1,67 @@
 # Architecture
 
-This is what Silen 2.0 should become. None of it is finished.
+This describes the target system. See [Status](../STATUS.md) for what works.
 
-## Target
+## Platform
 
-Silen 2.0 is a rolling release for x86_64 UEFI machines.
+Silen is an independent Linux distribution and a rolling release.
 
+- x86_64 only
+- UEFI only, no legacy BIOS
 - glibc, systemd and a merged `/usr`
-- Linux kernel, GRUB and dracut
-- NetworkManager, PipeWire with WirePlumber
+- Bash for system scripts and SPKBUILD recipes
+- ext4 as the default filesystem
+- latest stable Linux kernel, with explicit version selection
+- GRUB and dracut
+
+## Desktop
+
+- NetworkManager
+- PipeWire and WirePlumber
 - Wayland and Mesa
 - COSMIC desktop
-- SPK packages and SPKBUILD recipes
-- no Fedora or other distro binaries in the installed system
+
+A basic install should give a working graphical desktop, not just a shell.
+
+## Packages
+
+SPK is the native package manager. It's written in Go and uses the standard
+library where practical.
+
+- Binary installs and binary upgrades
+- Automatic dependency resolution
+- `.spk` files are zstd-compressed tar archives
+- Metadata lives in `metadata.toml`
+- File hashes live in `manifest.sha256`
+- Contributors build binary packages from Bash SPKBUILD recipes in rootless Podman
+- One official rolling repository
+- Repository indexes use a strict text format, never executable shell
+- Signed indexes include the SHA-256 of every binary package
+
+Binary packages will be distributed through GitHub Releases. Source recipes stay
+in the packages repo. SPK will build them using a digest-pinned image at
+`ghcr.io/silenlinux/build` based on independent Silen. A contributor can use
+the same static SPK executable on other x86_64 Linux distributions. Live system
+modification is reserved for independent Silen. SPK may manage an explicitly
+selected isolated Silen root on another host.
+
+## Installer
+
+The installer is a Qt6 application written in C++. It should support:
+
+- disk selection
+- manual or automatic partitioning
+- UEFI installation
+- ext4 as the default filesystem
+- user account and password
+- hostname, locale, keyboard layout and timezone
+- base system installation
+- COSMIC installation
+- GRUB installation
+- installation progress
+
+The installer is only a directory and pending build stage for now. Codex owns
+the implementation.
 
 ## Boot
 
@@ -35,32 +84,30 @@ under OVMF.
 
 - `/usr` is merged from day one. No split `/bin`, `/sbin` or `/lib`.
 - `/etc` holds config and `/var` holds mutable state.
-- SPK uses `/etc/spk` for config, `/etc/spk/repos.d` for repos, `/var/lib/spk`
-  for state, `/var/cache/spk` for downloads and `/var/log/spk` for logs.
+- ext4 is the default root filesystem.
+- SPK uses `/etc/spk`, `/var/lib/spk`, `/var/cache/spk` and `/var/log/spk`.
 - Build files stay in `out/`.
 
-## Sources and packages
+## Sources
 
 Everything in the installed system is built from pinned sources. No foreign
 distro packages. The dev container is only a tool, so don't copy its libraries
 into the rootfs.
 
-We only claim reproducible builds after the container, sources and toolchain
-are pinned and tested.
-
-Recipes need real checksums. No fake binaries, releases or signatures.
+We only claim reproducible builds after the container, sources and toolchain are
+pinned and tested. Recipes need real checksums. No fake binaries, releases or
+signatures.
 
 ## Repos
 
-- SilenLinux: build scripts, bootstrap, kernel, ISO, branding and docs
+- SilenLinux: build scripts, bootstrap, kernel, installer, ISO, branding and docs
 - spk: package manager
-- packages: recipes and channels
+- packages: recipes
 - silen_fedora: archived 1.x tree (private)
 
 ## Open questions
 
-- default filesystem and partition layout
-- installer and live session design
+- partition layout and encryption defaults
 - package and repo signing, and who holds the keys
 - mirrors and the GitHub Releases layout
 - rollback or snapshot policy
