@@ -1,90 +1,99 @@
-# Silen Linux
+# Silen Linux 2.0 — Event Horizon
 
-**Reliable by default. Powerful when you want it.**
+Silen Linux is an independent, rolling-release Linux distribution for x86_64
+UEFI systems. Version 2.0 “Event Horizon” replaces the Fedora-based 1.x
+prototype with a distribution built from its own toolchain, kernel, packages,
+and installer.
 
-<p align="center">
-  <img src="docs/screenshots/beyond-light/instantwm-desktop.png" alt="The Beyond Light live desktop with the Silen wallpaper and InstantWM top bar" width="900">
-</p>
+> **Status: foundation only — not bootable.** No toolchain, kernel package,
+> installed system, ISO, or working package manager exists yet. Every stage
+> reports “implementation pending” instead of faking success. See
+> [STATUS.md](STATUS.md) and [OPENCODE_HANDOFF.md](OPENCODE_HANDOFF.md).
 
-[Download First Light](https://github.com/SilenLinux/SilenLinux/releases/tag/v1.0) ·
-[Official website](https://silenlinux.org) ·
-[Beyond Light desktop screenshots](docs/screenshots/beyond-light/README.md)
+## Target architecture
 
-Silen Linux is a lightweight Fedora-based Linux distribution for x86_64 UEFI
-systems. The live ISO opens the native Qt installer in an InstantWM Wayland
-session with Nocturne Launcher, Foot, Thunar, and Firefox.
-
-The live session is temporary. Changes made while running from the ISO last
-until shutdown. A UEFI system with Secure Boot disabled is required. Installed
-systems use Silen `/etc/os-release` and `/usr/lib/os-release` branding, support
-English, German and French locales, and use systemd-resolved with public DNS
-fallbacks.
-
-## Beyond Light preview
-
-The screenshots show a test build of Silen Linux 1.5 Beyond Light. The 1.5
-installer offers InstantWM, COSMIC, and Sway, detects graphics hardware, and
-shows compatible driver choices. New installations include Silen Welcome
-and Make, GCC, G++, CMake, and Ninja. First Light remains the public download.
-
-## At a glance
-
-| Component | Details |
+| Component | Decision |
 | --- | --- |
-| Base | Fedora Linux 45, x86_64 |
-| Desktop | InstantWM on the live ISO. Beyond Light offers InstantWM, COSMIC, and Sway when installing |
-| Login | SDDM for InstantWM and Sway. COSMIC Greeter for COSMIC |
-| Boot | UEFI and GRUB |
-| Packages | RPM and DNF5 |
-| Live account | `silen` / `silen`, with `sudo` access |
-| Installer | Silen Qt installer using Fedora 45 package repositories |
-| Persistence | None; live changes are discarded at shutdown |
+| Base | Independent; glibc, merged `/usr`, no foreign binary packages |
+| Release model | Rolling release, started at 2.0 |
+| Architecture | x86_64, UEFI only |
+| Init / services | systemd |
+| Kernel | Linux, built by `silen-kbuild` |
+| Bootloader | GRUB |
+| Initramfs | dracut |
+| Networking | NetworkManager |
+| Audio | PipeWire with WirePlumber |
+| Graphics | Wayland, Mesa |
+| Desktop | COSMIC |
+| Packages | Native SPK format, Zstandard-compressed tar |
+| Build recipes | Bash-based SPKBUILD |
 
-The installer checks whether the Fedora repository is reachable over Wi-Fi or
-Ethernet. Installation erases the entire disk named in the final confirmation,
-including existing operating systems and their partitions.
+## Repositories
 
-## Basic InstantWM navigation
+The workspace contains three sibling repositories plus the archived 1.x tree:
 
-InstantWM uses tags instead of a conventional workspace switcher. Tags appear in
-the top bar, and each window can belong to one or more tags.
+```text
+workspace/
+├── SilenLinux/   orchestration, bootstrap, kernel, ISO, branding, docs
+├── spk/          native package manager (C++ / CMake)
+├── packages/     SPKBUILD recipes and channel policy
+└── silen_fedora/ archived Fedora-based 1.x (private GitHub backup)
+```
 
-| Action | Shortcut |
-| --- | --- |
-| Open Nocturne Launcher | `Super+Space` or `Super+D` |
-| Open a terminal | `Super+Return` |
-| Open the file manager | `Super+E` |
-| Open Firefox | `Super+B` |
-| Switch to tag 1 through 9 | `Super+1` ... `Super+9` |
-| Show every tag | `Super+0` |
-| Move the focused window to a tag | `Super+Shift+1` ... `Super+Shift+9` |
-| Return to the previous tag view | `Super+Tab` |
-| Focus the previous window | `Super+Shift+Tab` |
-| Focus a window by direction | `Super+Arrow` |
-| Move a window by direction | `Super+Shift+Arrow` |
-| Resize a window by direction | `Super+Control+Arrow` |
-| Toggle the focused window between tiling and floating | `Super+Shift+Space` |
-| Close the focused window | `Super+Q` |
+- SilenLinux: <https://github.com/SilenLinux/SilenLinux> (branch `event-horizon`)
+- SPK: <https://github.com/SilenLinux/spk>
+- Packages: <https://github.com/SilenLinux/packages>
+- 1.x backup: <https://github.com/SilenLinux/silen_fedora> (private)
 
-With no window focused, `Super+Q` opens the power menu. The top bar also shows
-the active tags, layout state, clock, and InstantWM version. The default
-bindings live in `desktop/instantwm/config.toml`; the installed system copies
-that file to `~/.config/instantwm/config.toml`.
+## Main project layout
 
-## First steps in the live session
+```text
+SilenLinux/
+├── bootstrap/     independent base-system construction
+├── kernel/        silen-kbuild entry point and integration points
+├── iso/           UEFI-only image assembly
+├── config/        os-release, Fastfetch, container, future system config
+├── docs/          architecture, build, release, milestones
+├── out/           generated only: work, rootfs, packages, iso, logs
+├── build.sh       build controller
+├── STATUS.md
+└── OPENCODE_HANDOFF.md
+```
 
-| Task | Command or shortcut |
-| --- | --- |
-| Connect to Wi-Fi | `nmtui`, or the installer's Network Setup button |
-| Check the connection | `ping google.com` or `curl -I https://fedoraproject.org` |
-| Show system information | `fastfetch` |
-| Install or query packages | `dnf`, `dnf5` |
-| Restart the installer | Close it and run `silen-installer` |
-| Open another terminal | `Super+Return` |
+## Build controller
 
-The installer opens on Welcome. Use **Network Setup** if you need to connect.
-The Beyond Light installer lets you review your choices offline and requires a
-working connection to start installation.
+```bash
+./build.sh bootstrap   # pending
+./build.sh kernel      # pending (dispatches to kernel/silen-kbuild)
+./build.sh packages    # pending
+./build.sh iso         # pending
+./build.sh all         # runs all stages; stops at the first failure
+./build.sh clean       # removes only verified paths under out/
+./build.sh help
+```
 
-See [building](docs/building.md), [architecture](docs/architecture.md), and
-[package selection](docs/packages.md).
+Generated files stay under `out/work/`, `out/rootfs/`, `out/packages/`,
+`out/iso/`, and `out/logs/`. Nothing outside `out/` is cleaned.
+
+Use the Podman development environment described in
+[docs/development-environment.md](docs/development-environment.md). It has the
+C/C++, Rust, CMake, Meson, Ninja, Git, and kernel build tools. Its distribution
+is not the Silen runtime base.
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Build interface](docs/build.md)
+- [Development environment](docs/development-environment.md)
+- [Rolling-release strategy](docs/rolling-release.md)
+- [Milestones](docs/milestones.md)
+- [SPK format](docs/spk-format.md)
+- [SPKBUILD format](docs/spkbuild.md)
+
+## History
+
+The Fedora-based Silen Linux 1.x implementation is preserved in full at
+`SilenLinux/silen_fedora` (private) and on the existing `main` branch history.
+The independent implementation is developed on `event-horizon`. No Fedora
+installer, package script, or distribution configuration is reused apart from
+the Fastfetch configuration and Silen ASCII art in `config/fastfetch/`.

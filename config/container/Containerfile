@@ -1,0 +1,39 @@
+# Silen Linux development environment.
+#
+# This image provides build tools only. It is NOT the Silen runtime base and
+# none of its packages are permitted to become part of the installed system.
+# The base tag is intentionally simple; pin a digest before claiming
+# reproducibility (see docs/development-environment.md).
+
+FROM debian:trixie-slim
+
+ARG USER_ID=1000
+ARG USER_NAME=dev
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      bash build-essential gcc g++ gdb clang lld llvm \
+      make cmake meson ninja-build pkg-config \
+      autoconf automake libtool gettext \
+      git curl wget ca-certificates \
+      python3 python3-pip python3-venv \
+      perl flex bison bc rsync cpio kmod file patch diffutils \
+      unzip xz-utils zstd gzip tar \
+      libssl-dev libelf-dev dwarves \
+      rustc cargo \
+      qemu-system-x86 ovmf \
+      xorriso squashfs-tools mtools dosfstools e2fsprogs \
+      shellcheck vim less sudo \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN useradd --create-home --uid "${USER_ID}" --shell /bin/bash "${USER_NAME}" \
+ && printf '%s ALL=(ALL) NOPASSWD:ALL\n' "${USER_NAME}" > "/etc/sudoers.d/${USER_NAME}" \
+ && chmod 0440 "/etc/sudoers.d/${USER_NAME}"
+
+USER ${USER_NAME}
+WORKDIR /work
+CMD ["/bin/bash"]

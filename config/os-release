@@ -1,0 +1,7 @@
+NAME="Silen Linux"
+ID=silen
+VERSION="2.0 (Event Horizon)"
+VERSION_ID="2.0"
+VERSION_CODENAME=event-horizon
+PRETTY_NAME="Silen Linux 2.0 (Event Horizon)"
+HOME_URL="https://silenlinux.org"
