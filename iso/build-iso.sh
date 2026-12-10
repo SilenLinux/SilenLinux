@@ -8,9 +8,14 @@ root="$out/rootfs"
 image="${SILEN_DEV_IMAGE:-localhost/silen-dev:trixie}"
 jobs="${JOBS:-$(nproc)}"
 stage="${1:-iso}"
+publish_diagnostic=0
+if [[ "$stage" == diagnostic ]]; then
+    stage=smoke
+    publish_diagnostic=1
+fi
 die() { printf 'iso: %s\n' "$*" >&2; exit 1; }
 
-(($# <= 1)) || die "usage: build-iso.sh [grub | smoke]"
+(($# <= 1)) || die "usage: build-iso.sh [grub | smoke | diagnostic]"
 [[ "$stage" == iso || "$stage" == grub || "$stage" == smoke ]] || die "unknown stage $stage"
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer"
 if [[ "$stage" == iso ]]; then
@@ -286,6 +291,11 @@ fi
 BUILD
 
 if [[ "$stage" == smoke ]]; then
+    if ((publish_diagnostic)); then
+        mv -T -- "$scratch/silen.iso" "$out/iso/silen-diagnostic.iso"
+        (cd -- "$out/iso"; sha256sum silen-diagnostic.iso > silen-diagnostic.iso.sha256)
+        printf 'Verified diagnostic ISO: %s/iso/silen-diagnostic.iso\n' "$out"
+    fi
     printf 'Kernel boot test files: %s\n' "$scratch"
     exit
 fi
