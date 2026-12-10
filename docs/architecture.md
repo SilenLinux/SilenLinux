@@ -1,35 +1,67 @@
 # Architecture
 
-Fedora supplies the kernel, systemd, SELinux policy, RPM database, DNF, XWayland, graphics, firmware and applications. Silen supplies the live configuration, splash, SDDM theme, session bindings, target defaults and RPMs for the desktop tools. The Fedora release RPM remains installed for RPM and DNF compatibility, but the installed system generates both `/etc/os-release` and `/usr/lib/os-release` as Silen identity (`ID=silen`, `ID_LIKE=fedora`, preserved `VERSION_ID`).
+This is what Silen 2.0 should become. None of it is finished.
 
-| Directory | Contents |
-| --- | --- |
-| `branding/` | Original Silen artwork, Fastfetch logo, Plymouth script theme, and SDDM login theme |
-| `builder/config/` | Fedora package selection, locked RPM checksums, and UEFI menu |
-| `builder/` | DNF fetch, RPM build, isolated compose, and publication |
-| `desktop/instantwm/` | Wayland session entry, launch script, and TOML bindings |
-| `desktop/instantwm-source/` | Licensed InstantWM source snapshot and Cargo lockfile |
-| `desktop/nocturne-launcher/` | Nocturne source and Cargo lockfile |
-| `system/config/` | Live filesystem defaults copied into the installroot |
-| `system/target/` | Installed-system defaults, locale/DNS files, EFI sync, and finalization helpers |
-| `packages/` | RPM spec and checksums for official instantOS releases |
-| `scripts/` | OVMF end-to-end desktop test |
-| `builder/output/` | Local build logs, successful images, and VM evidence |
+## Target
 
-The ISO has an El Torito UEFI entry and an appended GPT EFI System Partition containing standalone GRUB. GRUB loads Fedora's kernel and generic dracut initramfs. Fedora's dmsquash-live module locates the volume labeled `SILEN_LIVE` and mounts its compressed EROFS tree. An in-memory OverlayFS supplies writable state. Boot diagnostics are available from the second GRUB entry.
+Silen 2.0 is a rolling release for x86_64 UEFI machines.
 
-The session uses SDDM live autologin, the upstream native DRM Wayland backend and the Fedora graphics stack and XWayland. The session starts the polkit agent, imports the display environment for D-Bus activation and fits the supplied artwork to the desktop. PipeWire and WirePlumber run as user services. NetworkManager manages networking and publishes link DNS to systemd-resolved. Finalization restores the SELinux label of the target root so systemd-resolved can start under enforcing policy. On the installed system, the resolver stub owns `/etc/resolv.conf`. A NetworkManager dispatcher supplies backup resolvers after the connection’s DNS servers on Ethernet and Wi-Fi default links, with address families constrained by available routes.
+- glibc, systemd and a merged `/usr`
+- Linux kernel, GRUB and dracut
+- NetworkManager, PipeWire with WirePlumber
+- Wayland and Mesa
+- COSMIC desktop
+- SPK packages and SPKBUILD recipes
+- no Fedora or other distro binaries in the installed system
 
-Nocturne is built for both the live desktop and the installed system. The source and Cargo lockfile come from upstream commit `871af24c64ce0d265f11dc819d1d5a81bf3d7388`. Upstream declares MIT in its README. Silen includes the MIT text and defaults terminal applications to Foot. The builder vendors locked crates into the source RPM so rpmbuild can work offline, and the binary RPM derives its GTK dependencies from the compiled executable. InstantWM uses the launcher at Super+Space and Super+D.
+## Boot
 
-Replace `branding/wallpapers/default.png` before building to change the desktop and SDDM background. Additional PNGs in that directory are installed alongside it in `/usr/share/backgrounds/silen/`. Plymouth still uses `branding/plymouth/splash.png`, and the installer artwork remains in `branding/plymouth/installer-pic.png`.
+The planned flow:
 
-The InstantWM session initializes the standard XDG user directories as the desktop user before launching applications. Fedora’s `xdg-user-dirs-update` translates the defaults using the session locale and writes `~/.config/user-dirs.dirs`. The session and Fedora user service skip homes with an existing configuration.
+```text
+UEFI firmware
+  -> GRUB
+    -> Linux kernel + dracut initramfs
+      -> systemd
+        -> NetworkManager
+        -> PipeWire / WirePlumber
+        -> COSMIC (Wayland)
+```
 
-The ISO uses an unsigned standalone EFI application and is intended for standard UEFI with Secure Boot off.
+This is only a plan. We don't call it bootable until it boots on real UEFI or
+under OVMF.
 
-The Qt installer runs as the live user. Its fixed-action polkit helper validates the confirmed disk's name, serial and kernel disk sequence before delegating partitioning and package installation to Anaconda. Anaconda uses the supplied Kickstart in live OS mode with automatic reboot disabled. The installer copies the installed-system defaults from named sources and `system/target`, including systemd-resolved DNS fallback, the SDDM theme and Silen's login banner.
+## Filesystem
 
-The helper hashes the administrator password with Fedora's libxcrypt and passes only the yescrypt hash through a root-private Kickstart. Anaconda's Users module restores the target account database's SELinux labels before writing passwords. The final verification checks the installed hash, root lock, home ownership and administrator privileges before reporting success.
+- `/usr` is merged from day one. No split `/bin`, `/sbin` or `/lib`.
+- `/etc` holds config and `/var` holds mutable state.
+- SPK uses `/etc/spk` for config, `/etc/spk/repos.d` for repos, `/var/lib/spk`
+  for state, `/var/cache/spk` for downloads and `/var/log/spk` for logs.
+- Build files stay in `out/`.
 
-The installer selects the EFI System Partition on the installation disk. The sync service matches known Anaconda, Fedora and Silen shim entries by the mounted ESP’s GPT partition identity and loader path. It keeps the installation’s existing position in BootOrder when present and appends the entry otherwise. New registrations use Fedora’s package-managed shim path with the Silen Linux label. The service also keeps shim’s fallback label and the existing Silen EFI files synchronized across package updates. A kernel-install hook restores the release identity before Fedora generates boot menu entries.
+## Sources and packages
+
+Everything in the installed system is built from pinned sources. No foreign
+distro packages. The dev container is only a tool, so don't copy its libraries
+into the rootfs.
+
+We only claim reproducible builds after the container, sources and toolchain
+are pinned and tested.
+
+Recipes need real checksums. No fake binaries, releases or signatures.
+
+## Repos
+
+- SilenLinux: build scripts, bootstrap, kernel, ISO, branding and docs
+- spk: package manager
+- packages: recipes and channels
+- silen_fedora: archived 1.x tree (private)
+
+## Open questions
+
+- default filesystem and partition layout
+- installer and live session design
+- package and repo signing, and who holds the keys
+- mirrors and the GitHub Releases layout
+- rollback or snapshot policy
+- baseline kernel config and hardware support

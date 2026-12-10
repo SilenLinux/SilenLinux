@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# Kernel build entry point. The real build steps are still placeholders.
+
+set -euo pipefail
+
+readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+readonly PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
+readonly OUT_DIR="$PROJECT_ROOT/out"
+readonly KERNEL_WORK="$OUT_DIR/work/kernel"
+readonly LOG_DIR="$OUT_DIR/logs"
+
+LOG_FILE=""
+CHANNEL=""
+KERNEL_VERSION=""
+
+usage() {
+    cat <<EOF
+silen-kbuild: Silen Linux kernel builder (foundation skeleton)
+
+Usage:
+  silen-kbuild latest
+  silen-kbuild stable
+  silen-kbuild lts
+  silen-kbuild --version VERSION
+  silen-kbuild clean
+  silen-kbuild help
+
+The build commands are placeholders and exit with "implementation pending".
+They never create a fake kernel or kernel package.
+
+Workspace:
+  $KERNEL_WORK
+EOF
+}
+
+log() {
+    local line
+    line="[$(date -u +%Y-%m-%dT%H:%M:%SZ)] silen-kbuild: $*"
+    printf '%s\n' "$line"
+    if [[ -n "$LOG_FILE" ]]; then
+        printf '%s\n' "$line" >>"$LOG_FILE"
+    fi
+}
+
+die() {
+    log "ERROR: $*"
+    exit 1
+}
+
+init_logging() {
+    mkdir -p "$LOG_DIR"
+    LOG_FILE="$LOG_DIR/kernel-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
+    : >"$LOG_FILE"
+}
+
+init_workspace() {
+    mkdir -p \
+        "$KERNEL_WORK/sources" \
+        "$KERNEL_WORK/build" \
+        "$KERNEL_WORK/staging" \
+        "$KERNEL_WORK/packages" \
+        "$KERNEL_WORK/headers" \
+        "$KERNEL_WORK/metadata"
+    log "workspace ready: $KERNEL_WORK"
+}
+
+report_tools() {
+    local cmd
+    local missing=()
+    for cmd in make gcc bison flex bc perl cpio tar xz zstd curl openssl; do
+        if ! command -v "$cmd" >/dev/null 2>&1; then
+            missing+=("$cmd")
+        fi
+    done
+    if ((${#missing[@]} > 0)); then
+        log "warning: missing kernel tool(s): ${missing[*]}"
+        log "hint: use the container in config/container/Containerfile"
+    else
+        log "dependency check: kernel tools available"
+    fi
+}
+
+validate_version() {
+    local version="$1"
+    [[ -n "$version" ]] || die "--version requires a non-empty value"
+    [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-[A-Za-z0-9.]+)?$ ]] \
+        || die "invalid kernel version: $version"
+}
+
+clean_workspace() {
+    local real_out real_work
+    real_out="$(realpath -m -- "$OUT_DIR")"
+    real_work="$(realpath -m -- "$KERNEL_WORK")"
+
+    [[ "$real_out" == "$PROJECT_ROOT/out" ]] \
+        || die "refusing to clean unexpected output path: $real_out"
+    [[ "$real_work" == "$real_out/work/kernel" ]] \
+        || die "refusing to clean unexpected kernel workspace: $real_work"
+
+    log "removing kernel workspace: $real_work"
+    rm -rf -- "$real_work"
+    log "kernel workspace clean"
+}
+
+# Codex: these are stubs. Wire them into run_build when the real steps exist.
+discover_kernel_version() {
+    die "kernel version discovery is not implemented (integration point)"
+}
+
+download_source() {
+    die "kernel source download is not implemented (integration point)"
+}
+
+verify_source_signature() {
+    die "kernel source signature verification is not implemented (integration point)"
+}
+
+configure_kernel() {
+    die "kernel configuration is not implemented (integration point)"
+}
+
+compile_kernel() {
+    die "kernel compilation is not implemented (integration point)"
+}
+
+stage_modules() {
+    die "kernel module staging is not implemented (integration point)"
+}
+
+prepare_headers() {
+    die "kernel header preparation is not implemented (integration point)"
+}
+
+package_spk() {
+    die "kernel SPK packaging is not implemented (integration point)"
+}
+
+validate_build() {
+    die "kernel build validation is not implemented (integration point)"
+}
+
+run_build() {
+    log "channel: ${CHANNEL:-explicit}"
+    log "kernel version: ${KERNEL_VERSION:-unresolved}"
+    init_workspace
+    report_tools
+    log "integration points: discover_kernel_version, download_source,"
+    log "  verify_source_signature, configure_kernel, compile_kernel,"
+    log "  stage_modules, prepare_headers, package_spk, validate_build"
+    die "kernel build implementation pending (Codex): no package was produced"
+}
+
+main() {
+    init_logging
+
+    if (($# == 0)); then
+        usage
+        exit 2
+    fi
+
+    local command="$1"
+    shift
+
+    case "$command" in
+        latest|stable|lts)
+            CHANNEL="$command"
+            run_build
+            ;;
+        --version)
+            (($# >= 1)) || die "--version requires VERSION"
+            KERNEL_VERSION="$1"
+            validate_version "$KERNEL_VERSION"
+            CHANNEL="explicit"
+            run_build
+            ;;
+        clean)
+            clean_workspace
+            ;;
+        help|-h|--help)
+            usage
+            ;;
+        *)
+            usage >&2
+            die "unknown command: $command"
+            ;;
+    esac
+}
+
+main "$@"

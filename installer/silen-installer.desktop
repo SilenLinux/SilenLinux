@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Silen Installer
-Comment=Install Silen Linux on a dedicated disk
-Exec=silen-installer
-Icon=system-software-install
-Terminal=false
-Categories=System;

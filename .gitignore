@@ -1,5 +1,6 @@
-/builder/cache/
-/builder/output/
-/builder/.work-*/
-*_summary.md
-*.summary.md
+/out/
+/build/
+*.log
+*.tmp
+*~
+.DS_Store

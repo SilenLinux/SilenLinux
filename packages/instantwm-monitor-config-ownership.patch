@@ -1,5 +1,0 @@
---- a/src/ipc/monitor.rs
-+++ b/src/ipc/monitor.rs
-@@ -216 +216 @@
--        .insert(resolved_id, candidate);
-+        .insert(resolved_id.clone(), candidate.clone());
