@@ -67,7 +67,7 @@ PY
     done
     shopt -s nullglob
     rm -rf --one-file-system -- \
-        "$out/work/kernel"/build-* "$out/work/bootstrap"/{binutils-build-,gcc-build-,glibc-build-,headers-,userland-build-,runtime-build-,auth-build-,rootfs-,network-build-,terminal-build-,dracut-tools-}* \
+        "$out/work/kernel"/build-* "$out/work/bootstrap"/{binutils-build-,gcc-build-,glibc-build-,headers-,userland-build-,runtime-build-,auth-build-,session-build-,rootfs-,network-build-,terminal-build-,dracut-tools-}* \
         "$out/work/iso"/{grub-build-,keys-,live-}* "$out/work/iso/previous-images" \
         "$out/work"/{live-test-,package-recipes-,spk-build-}* \
         "$out/iso"/silen-tty-test.iso{,.sha256}

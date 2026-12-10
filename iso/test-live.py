@@ -110,9 +110,26 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             )
             expect(b"SILEN_LIVE_OK")
             send(
+                b'systemctl is-active dbus.service systemd-logind.service && '
+                b'test -n "$XDG_SESSION_ID" && test "$XDG_RUNTIME_DIR" = /run/user/1000 && '
+                b'test "$(loginctl show-session "$XDG_SESSION_ID" -p Name --value)" = silen && '
+                b'busctl --user --no-pager list && '
+                b'sudo -n grep -Eq "^root:[!*]" /etc/shadow && '
+                b'sudo -n systemctl start getty@tty2.service && '
+                b'systemctl is-active getty@tty1.service getty@tty2.service && '
+                b'printf "SILEN_SESSION_%s\\n" OK'
+            )
+            expect(b"SILEN_SESSION_OK")
+            send(
                 b'printf "silen\\n" > live-test && tar -cf /tmp/live-test.tar live-test && '
                 b'tar -tf /tmp/live-test.tar | grep -Fx live-test && '
                 b'ps -p 1 -o comm= | grep -Fx systemd && less --version >/dev/null && '
+                b'mkdir live-test-dir && cp live-test live-test-dir/copy && '
+                b'mv live-test-dir/copy live-test-dir/moved && '
+                b'find live-test-dir -name moved | grep -Fx live-test-dir/moved && '
+                b'ls live-test-dir && (cd live-test-dir && pwd && cat moved) && '
+                b'rm live-test-dir/moved && rmdir live-test-dir && '
+                b'free && df / && lsblk && top -b -n1 >/dev/null && mount | grep -m1 overlay && '
                 b'test -s /tmp/live-test.tar && diff live-test live-test && '
                 b'xz -c live-test | xz -dc | cmp - live-test && '
                 b'zstd -qc live-test | zstd -qdc | cmp - live-test && '
@@ -128,11 +145,12 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             if args.hello_package:
                 send(
                     b'ip -4 address show scope global | grep -q "10.0.2.15/" && '
-                    b'ping -c 1 -W 3 10.0.2.2 && curl --fail --silent --show-error --max-time 30 '
+                    b'ping -c 1 -W 3 10.0.2.2 && curl -4 --fail --silent --show-error '
+                    b'--retry 2 --retry-max-time 45 --connect-timeout 8 --max-time 15 '
                     b'https://www.kernel.org/releases.json -o /tmp/releases.json && '
                     b'printf "SILEN_HTTPS_%s\\n" OK'
                 )
-                expect(b"SILEN_HTTPS_OK", timeout=60)
+                expect(b"SILEN_HTTPS_OK", timeout=70)
                 url = f"http://10.0.2.2:{download.server_port}/hello.spk"
                 package_path = quote(f"/tmp/{args.hello_package.name}")
                 command = (
@@ -153,6 +171,6 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             if guest.poll() is None:
                 guest.kill()
 
-print("The live ISO passed the UEFI, login, overlay, terminal tools, SPK, DNS, reboot and poweroff checks.")
+print("The live ISO passed the UEFI, login, D-Bus, logind, virtual terminal, overlay, tools, SPK, DNS, reboot and poweroff checks.")
 if args.hello_package:
     print("The live ISO also passed the DHCP, ping, HTTPS and local GNU Hello package checks.")

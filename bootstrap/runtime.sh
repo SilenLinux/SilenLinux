@@ -22,6 +22,32 @@ fetch https://sourceware.org/ftp/lvm2/LVM2.2.03.31.tgz \
 fetch https://codeload.github.com/dracut-ng/dracut/tar.gz/refs/tags/113 \
     a476ed20c8675ab6fd760a8210b2393afca0321d411747f3976f54fbb4b436b3 sha256sum
 
+cat > "$work/silen.ini.tmp" <<'MESON'
+[binaries]
+c = '/work/tools/bin/x86_64-silen-linux-gnu-gcc'
+ar = '/work/tools/bin/x86_64-silen-linux-gnu-ar'
+strip = '/work/tools/bin/x86_64-silen-linux-gnu-strip'
+pkg-config = '/usr/bin/pkg-config'
+
+[host_machine]
+system = 'linux'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'
+
+[properties]
+sys_root = '/work/sysroot'
+pkg_config_libdir = ['/work/sysroot/usr/lib/pkgconfig', '/work/sysroot/usr/share/pkgconfig']
+needs_exe_wrapper = true
+
+[built-in options]
+c_args = ['-O2', '-g0']
+MESON
+mv -T -- "$work/silen.ini.tmp" "$work/silen.ini"
+
+. "$project/bootstrap/session.sh"
+build_pam
+
 podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
     --userns=keep-id --user "$(id -u):$(id -g)" -v "$work:/work:z" -w /work \
     "$image" bash -s -- "$jobs" <<'BUILD'
@@ -53,30 +79,9 @@ fi
 "$sysroot/lib64/ld-linux-x86-64.so.2" --inhibit-cache \
     --library-path "$sysroot/usr/lib" "$sysroot/usr/bin/mount" --version
 
-cat > "$scratch/silen.ini" <<'MESON'
-[binaries]
-c = '/work/tools/bin/x86_64-silen-linux-gnu-gcc'
-ar = '/work/tools/bin/x86_64-silen-linux-gnu-ar'
-strip = '/work/tools/bin/x86_64-silen-linux-gnu-strip'
-pkg-config = '/usr/bin/pkg-config'
-
-[host_machine]
-system = 'linux'
-cpu_family = 'x86_64'
-cpu = 'x86_64'
-endian = 'little'
-
-[properties]
-sys_root = '/work/sysroot'
-pkg_config_libdir = ['/work/sysroot/usr/lib/pkgconfig', '/work/sysroot/usr/share/pkgconfig']
-needs_exe_wrapper = true
-
-[built-in options]
-c_args = ['-O2', '-g0']
-MESON
 if [[ ! -x "$sysroot/usr/bin/depmod" ]]; then
     tar -xf /work/sources/kmod-34.2.tar.xz -C "$scratch"
-    meson setup "$scratch/kmod" "$scratch/kmod-34.2" --cross-file="$scratch/silen.ini" \
+    meson setup "$scratch/kmod" "$scratch/kmod-34.2" --cross-file=/work/silen.ini \
         --prefix=/usr --libdir=lib --sbindir=bin --buildtype=release \
         -Dzstd=disabled -Dxz=disabled -Dzlib=disabled -Dopenssl=disabled \
         -Dmanpages=false -Dbashcompletiondir=no -Dfishcompletiondir=no -Dzshcompletiondir=no
@@ -86,19 +91,19 @@ fi
 "$sysroot/lib64/ld-linux-x86-64.so.2" --inhibit-cache \
     --library-path "$sysroot/usr/lib" "$sysroot/usr/bin/kmod" --version
 
-if [[ ! -f "$sysroot/.systemd-with-kmod" ]]; then
+if [[ ! -f "$sysroot/.systemd-with-logind" ]]; then
     command -v gperf >/dev/null || { printf 'Rebuild the development image with gperf\n' >&2; exit 1; }
     python3 -c 'import jinja2'
     tar -xf /work/sources/v262.2 -C "$scratch"
-    meson setup "$scratch/build" "$scratch/systemd-262.2" --cross-file="$scratch/silen.ini" \
+    meson setup "$scratch/build" "$scratch/systemd-262.2" --cross-file=/work/silen.ini \
         --prefix=/usr --libdir=lib --sbindir=bin --sysconfdir=/etc --localstatedir=/var \
         -Dmode=release -Dvcs-tag=false -Dauto_features=disabled -Dtranslations=false -Dtests=false \
         -Dman=disabled -Dhtml=disabled -Defi=false -Dtpm=false -Ddefault-dns-over-tls=no \
-        -Ddns-over-tls=false -Dnetworkd=true -Dresolve=true -Dlogind=false -Dlibmount=enabled \
+        -Ddns-over-tls=false -Dnetworkd=true -Dresolve=true -Dlogind=true -Dpam=enabled -Dlibmount=enabled \
         -Dblkid=enabled -Dkmod=enabled -Dinstall-sysconfdir=true -Dhwdb=false -Dfirstboot=false
     ninja -C "$scratch/build" -j"$jobs"
     DESTDIR="$sysroot" meson install -C "$scratch/build" --no-rebuild
-    touch "$sysroot/.systemd-with-kmod"
+    touch "$sysroot/.systemd-with-logind"
 fi
 "$sysroot/lib64/ld-linux-x86-64.so.2" --inhibit-cache \
     --library-path "$sysroot/usr/lib/systemd:$sysroot/usr/lib" "$sysroot/usr/lib/systemd/systemd" --version
@@ -147,8 +152,8 @@ BUILD
 printf 'Cross-built util-linux and systemd staged in %s/sysroot\n' "$work"
 [[ "$stage" != cross-systemd ]] || return 0
 
-fetch https://github.com/besser82/libxcrypt/releases/download/v4.5.2/libxcrypt-4.5.2.tar.xz \
-    71513a31c01a428bccd5367a32fd95f115d6dac50fb5b60c779d5c7942aec071 sha256sum
+build_dbus
+
 fetch https://github.com/shadow-maint/shadow/releases/download/4.20.4/shadow-4.20.4.tar.xz \
     639d03cd7821b4086deba50485a1b8041acbb0d1d3c33c20ebd4708e0eeb9bc7 sha256sum
 fetch https://www.sudo.ws/dist/sudo-1.9.17p2.tar.gz \
@@ -166,27 +171,18 @@ export CC="$target-gcc" CFLAGS='-O2 -g0 -std=gnu17'
 export PKG_CONFIG_LIBDIR="$sysroot/usr/lib/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$sysroot"
 scratch="$(mktemp -d /work/auth-build-XXXXXXXX)"
 trap 'printf "Authentication build files: %s\n" "$scratch"' ERR
-if [[ ! -f "$sysroot/usr/lib/libcrypt.so.1" ]]; then
-    tar -xf /work/sources/libxcrypt-4.5.2.tar.xz -C "$scratch"
-    (
-        cd "$scratch/libxcrypt-4.5.2"
-        ./configure --prefix=/usr --libdir=/usr/lib --host="$target" \
-            --build="$(build-aux/config.guess)" --disable-static --disable-werror
-        make -j"$jobs"
-        make DESTDIR="$sysroot" install
-    )
-fi
-if [[ ! -x "$sysroot/usr/bin/login" ]]; then
+if [[ ! -f "$sysroot/.shadow-with-pam" ]]; then
     tar -xf /work/sources/shadow-4.20.4.tar.xz -C "$scratch"
     (
         cd "$scratch/shadow-4.20.4"
         ./configure --prefix=/usr --bindir=/usr/bin --sbindir=/usr/bin --sysconfdir=/etc \
             --host="$target" --build="$(build-aux/config.guess)" --disable-nls \
-            --without-libpam --without-audit --without-selinux --without-libbsd \
-            --without-attr --without-acl --disable-man --disable-logind
+            --with-libpam --without-audit --without-selinux --without-libbsd \
+            --without-attr --without-acl --disable-man
         make -j"$jobs"
         make DESTDIR="$sysroot" install
     )
+    touch "$sysroot/.shadow-with-pam"
 fi
 if [[ ! -x "$sysroot/usr/bin/sudo" ]]; then
     tar -xf /work/sources/sudo-1.9.17p2.tar.gz -C "$scratch"
@@ -201,7 +197,7 @@ if [[ ! -x "$sysroot/usr/bin/sudo" ]]; then
     )
 fi
 "$sysroot/lib64/ld-linux-x86-64.so.2" --inhibit-cache --library-path "$sysroot/usr/lib" \
-    --list "$sysroot/usr/bin/login" | grep 'libcrypt.so.1'
+    --list "$sysroot/usr/bin/login" | grep 'libpam.so.0'
 rm -rf -- "$scratch"
 BUILD
 
@@ -236,6 +232,14 @@ printf 'root:!:0:0:99999:7:::\nsilen:!:0:0:99999:7:::\n' > "$runtime/root/etc/sh
 chmod 0600 "$runtime/root/etc/shadow"
 install -d "$runtime/root/etc/tmpfiles.d"
 printf '%s\n' 'd /home/silen 0755 silen silen -' > "$runtime/root/etc/tmpfiles.d/silen-home.conf"
+install -d "$runtime/root/etc/pam.d"
+cat > "$runtime/root/etc/pam.d/login" <<'PAM'
+auth required pam_unix.so
+account required pam_unix.so
+password required pam_unix.so
+session required pam_unix.so
+session required pam_systemd.so
+PAM
 printf 'passwd: files\ngroup: files\nshadow: files\nhosts: files dns\n' > "$runtime/root/etc/nsswitch.conf"
 mkdir -p "$runtime/root/etc/systemd/network" "$runtime/root/etc/systemd/system/multi-user.target.wants"
 cat > "$runtime/root/etc/systemd/network/20-wired.network" <<'NETWORK'
