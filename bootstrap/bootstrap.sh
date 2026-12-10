@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Bootstrap placeholder. Codex owns the real base system build.
 
 set -euo pipefail
 
@@ -38,5 +37,5 @@ done
 log "independent toolchain bootstrap is not implemented yet"
 log "planned integration points: source pins, toolchain stage 0/1, temporary"
 log "  sysroot, glibc, systemd, merge-/usr assembly, rootfs validation"
-log "see docs/architecture.md and OPENCODE_HANDOFF.md; Codex owns this task"
-die "bootstrap implementation pending (Codex): no rootfs was produced"
+log "see docs/architecture.md"
+die "bootstrap implementation pending: no rootfs was produced"

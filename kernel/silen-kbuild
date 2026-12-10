@@ -104,7 +104,6 @@ clean_workspace() {
     log "kernel workspace clean"
 }
 
-# Codex: these are stubs. Wire them into run_build when the real steps exist.
 discover_kernel_version() {
     die "kernel version discovery is not implemented (integration point)"
 }
@@ -152,7 +151,7 @@ run_build() {
     log "integration points: discover_kernel_version, download_source,"
     log "  verify_source_signature, configure_kernel, compile_kernel,"
     log "  stage_modules, prepare_headers, package_spk, validate_build"
-    die "kernel build implementation pending (Codex): no package was produced"
+    die "kernel build implementation pending: no package was produced"
 }
 
 main() {

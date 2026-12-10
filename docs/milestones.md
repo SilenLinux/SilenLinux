@@ -18,6 +18,3 @@ part of the verification.
 10. Build and test the Qt6 installer on disposable virtual disks.
 11. Build and boot the full live ISO, then verify installation from it.
 12. Finish contributor documentation and deployment preparation.
-
-See [STATUS.md](../STATUS.md) for progress and [CODEX_HANDOFF.md](../CODEX_HANDOFF.md)
-for the current work.

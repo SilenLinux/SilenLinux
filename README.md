@@ -4,7 +4,7 @@ Silen is an independent Linux distribution. It's a rolling release for x86_64
 UEFI systems.
 
 SPK can install binary packages into disposable roots. The distribution build
-stages are still pending. See [STATUS.md](STATUS.md).
+stages are still pending.
 
 ## Target
 
@@ -42,10 +42,7 @@ SilenLinux/
 ├── config/
 ├── docs/
 ├── out/          generated files
-├── build.sh
-├── STATUS.md
-├── CODEX_HANDOFF.md
-└── OPENCODE_HANDOFF.md
+└── build.sh
 ```
 
 The SPK and packages repos sit next to this one in the workspace.

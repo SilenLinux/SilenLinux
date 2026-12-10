@@ -38,4 +38,4 @@ done
 log "ISO assembly is not implemented yet"
 log "prerequisites: validated rootfs, kernel, initramfs, GRUB config,"
 log "  UEFI El Torito layout, and a boot smoke test in QEMU/OVMF"
-die "ISO implementation pending (Codex): no ISO was produced"
+die "ISO implementation pending: no ISO was produced"

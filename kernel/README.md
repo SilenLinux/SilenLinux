@@ -31,7 +31,7 @@ out/work/kernel/
 └── metadata/   versions, URLs, checksums and logs
 ```
 
-## What Codex needs to add
+## Kernel build plan
 
 - `discover_kernel_version`: resolve the latest stable version or an explicit one
 - `download_source`: fetch the tarball and record its hash

@@ -25,5 +25,3 @@ under `out/installer/`.
 
 The installer will need a tested rootfs and package set before it can install
 anything. It must not reuse Fedora packages or fake a successful install.
-
-Codex owns the installer implementation.

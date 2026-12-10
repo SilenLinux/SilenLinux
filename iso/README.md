@@ -5,7 +5,7 @@ Bootable image assembly.
 Skeleton only. `build-iso.sh` checks for common tools and exits with a pending
 error. No image is produced.
 
-## Plan for Codex
+## ISO plan
 
 1. Require a tested rootfs, kernel, dracut initramfs and GRUB config.
 2. Build a UEFI-only El Torito image. No legacy BIOS path.

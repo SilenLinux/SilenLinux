@@ -1,6 +1,6 @@
 # Architecture
 
-This describes the target system. See [Status](../STATUS.md) for what works.
+This describes the target system.
 
 ## Platform
 
@@ -60,8 +60,7 @@ The installer is a Qt6 application written in C++. It should support:
 - GRUB installation
 - installation progress
 
-The installer is only a directory and pending build stage for now. Codex owns
-the implementation.
+The installer build stage is pending.
 
 ## Boot
 

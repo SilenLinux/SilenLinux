@@ -6,7 +6,7 @@ first rootfs.
 Skeleton only. `bootstrap.sh` logs its tools and exits with a pending error.
 It doesn't create a rootfs.
 
-## Plan for Codex
+## Bootstrap plan
 
 1. Pin every source and toolchain component.
 2. Build a stage-0 toolchain, then a stage-1 toolchain against the new sysroot.
