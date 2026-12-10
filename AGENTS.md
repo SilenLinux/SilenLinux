@@ -37,3 +37,15 @@ Keep Silen simple and natural.
 - `out/` is generated. Cleanup must never go outside it.
 - The dev container is not the runtime base.
 - Only Fastfetch config and assets may be reused from the old Fedora tree.
+
+## Git workflow
+
+- Check Git status and fetch the target branch before committing. Review
+  incoming changes before pushing. Preserve unrelated work.
+- Commit completed, tested changes with a short message and push directly
+  to the existing branch used for the work. Routine pushes need no separate
+  confirmation, pull request or new branch.
+- External contributors can submit pull requests.
+- Force-push only with explicit instructions from the repository owner.
+- Keep handoffs, internal reports, generated artifacts and credentials out
+  of Git.
