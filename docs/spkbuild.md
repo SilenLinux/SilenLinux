@@ -1,9 +1,9 @@
-# SPKBUILD recipe format (draft)
+# SPKBUILD (draft)
 
-The canonical draft and examples live in the sibling `packages` repository
-(`docs/SPKBUILD.md`). This is a summary for the main project.
+The full draft and examples are in the packages repo (`docs/SPKBUILD.md`).
+This is the short version.
 
-SPKBUILD recipes are Bash files that declare package metadata and implement
+SPKBUILD recipes are Bash files with package metadata and two functions,
 `build()` and `package()`:
 
 ```bash
@@ -30,12 +30,11 @@ package() {
 
 Rules:
 
-- Runtime dependencies go in `depends`; build-only dependencies in
-  `makedepends`.
-- Every real recipe must include a verified source checksum.
-- `build()` must not install into the live system; `package()` writes only into
+- Runtime deps go in `depends`. Build-only deps go in `makedepends`.
+- Every real recipe needs a verified source checksum.
+- `build()` must not install into the live system. `package()` only writes into
   `$pkgdir`.
-- Example recipes are clearly labeled and are not claimed to be CI-tested.
+- Examples are labelled and aren't CI-tested unless stated otherwise.
 
-Package categories: `core/`, `extra/`, `desktop/`. Channels: `testing`, then
-promotion to `stable`. See the packages repository for the full draft.
+Recipes live in `core/`, `extra/` or `desktop/`. New recipes start in
+`testing` and move to `stable` after validation.

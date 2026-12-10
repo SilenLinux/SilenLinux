@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-#
-# Silen Linux 2.0 bootstrap stage — foundation stub.
-#
-# The real bootstrap will construct an independent glibc/systemd base without
-# Fedora or any other distribution's binary packages. That implementation is
-# owned by Codex. This stub intentionally fails instead of pretending to build.
+# Bootstrap placeholder. Codex owns the real base system build.
 
 set -euo pipefail
 

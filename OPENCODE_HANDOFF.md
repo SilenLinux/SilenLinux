@@ -1,147 +1,92 @@
-# OPENCODE_HANDOFF — Silen Linux 2.0 “Event Horizon”
+# Codex handoff
 
-Last updated: 2026-12-10 (foundation complete and pushed; this handoff update is
-the latest commit on `event-horizon`, see `git log` for the exact tip)
+Last updated: 2026-12-10. The style cleanup commit that contains this file is
+the current tip on `event-horizon`.
 
-## Overall objective
+## What we're building
 
-Replace the Fedora-based Silen Linux 1.x prototype with an independent,
-rolling-release Silen Linux 2.0 “Event Horizon” distribution:
+Silen 2.0 "Event Horizon" is an independent rolling release for x86_64 UEFI
+systems. The target stack is glibc, systemd, a merged `/usr`, Linux, GRUB,
+dracut, NetworkManager, PipeWire/WirePlumber, Wayland, Mesa and COSMIC. Packages
+use the native SPK format and SPKBUILD recipes. No Fedora or other distro
+binaries go into the installed system.
 
-- x86_64, UEFI only, glibc, systemd, Linux kernel, GRUB, dracut
-- NetworkManager, PipeWire, WirePlumber, Wayland, Mesa, COSMIC desktop
-- Native SPK package manager and SPKBUILD recipes
-- Merged `/usr`, no Fedora or other distribution binary packages in the
-  installed system
-- Repositories: SilenLinux (orchestration/build), spk, packages,
-  silen_fedora (archived 1.x backup)
+OpenCode prepared the foundation. Codex owns the real bootstrap, kernel, SPK,
+desktop and ISO work. Nothing is bootable until it has actually booted.
 
-OpenCode's job is foundation preparation only. Codex continues the complex
-implementation (toolchain bootstrap, kernel build, ISO, SPK internals, COSMIC
-packaging). Do not claim anything is bootable until it has actually booted.
+## Done
 
-## Completed tasks
+- The Fedora 1.x project is backed up at `/home/avren/silen_fedora` and in the
+  private `SilenLinux/silen_fedora` GitHub repo.
+- The backup passed `git fsck --full`, the HEAD and tree match, and the
+  478-entry file manifest is identical before and after the move.
+- The new repo is on the `event-horizon` branch. It keeps the old history but
+  drops the Fedora implementation from the working tree.
+- `build.sh` sets up `out/`, logs, checks tools, cleans safely and dispatches
+  stages. Unfinished stages fail with a pending error.
+- `kernel/silen-kbuild` handles `latest`, `stable`, `lts`, `--version VERSION`,
+  `clean` and `help`. The build itself is a stub.
+- The `spk` CMake project builds. The CLI parses commands and returns exit 3
+  with `not implemented` for package operations.
+- The `packages` repo has the SPKBUILD draft and two examples with real
+  checksums. They have not been built in CI.
+- `config/os-release` and `config/fastfetch/` hold the new branding.
+- The Podman dev container builds and passed a smoke test.
+- All four GitHub repos are pushed.
+- The style cleanup is done. Comments were trimmed, docs rewritten in a more
+  natural voice, and `AGENTS.md` was added to each primary repo.
 
-1. Located the Fedora-based project at `/home/avren/SilenLinux`
-   (clean tree, branch `main`, origin `https://github.com/SilenLinux/SilenLinux`).
-2. Inspected remotes, branches (`main`, `Silen-Linux_gui`, `main-legacy-bash`),
-   tags (`v1.0`, `v1.5`, `tar1.0`, `fedora-45-live-20261130`), and found no
-   uncommitted changes and no stashes.
-3. Scanned tracked content for private keys/tokens and for files over GitHub's
-   100 MB limit: clean. Largest tracked file is 8.3 MB.
-4. Moved the original workspace to `/home/avren/silen_fedora` (preserves every
-   file and the complete Git history; nothing was deleted).
-5. Verified the backup: clean working tree, `git fsck --full` exit 0, HEAD
-   `3632d242810a35f51d5b8d37dc0bf6ae34d34e43`, tree
-   `3fa94c9dff5dee2957cdb25452ba99c66c21a7c4`, tracked-file manifest 478
-   entries and identical before/after the move.
-6. Created private GitHub repository
-   `https://github.com/SilenLinux/silen_fedora` (default branch `main`) and
-   pushed branches `main`, `Silen-Linux_gui`, `main-legacy-bash` plus all four
-   tags. No credentials or keys are present in the repository.
-7. Created the clean development repository at `/home/avren/SilenLinux` with
-   origin `https://github.com/SilenLinux/SilenLinux`, based on the existing
-   Fedora history, on a new dedicated branch `event-horizon`. All Fedora 1.x
-   files were removed from the new branch's working tree; history is preserved.
-8. Created the main project skeleton:
-   `bootstrap/`, `kernel/`, `iso/`, `config/`, `docs/`, `out/`, `build.sh`,
-   `.gitignore`, `README.md`, `STATUS.md`, and this handoff.
-9. Implemented `build.sh` with argument parsing, project path resolution,
-   output initialization, per-run logging, required/optional tool checks,
-   safe `out/`-only cleanup, and dispatch. All unimplemented stages exit 1 with
-   an explicit “implementation pending” error.
-10. Implemented `kernel/silen-kbuild` skeleton: `latest`, `stable`, `lts`,
-    `--version VERSION`, `clean`, `help`; workspace initialization, logging,
-    version validation, safe cleanup, and documented integration-point
-    functions. Build commands fail pending; no kernel package is produced.
-11. Added `config/container/Containerfile` (Debian trixie, non-root `dev`
-    user) with C/C++, Rust, Bash, CMake, Meson, Ninja, Git, kernel, ISO, and
-    QEMU/OVMF tools. Installed Podman on the host, pinned the Debian
-    trixie-slim index digest, built the image, and verified `build.sh help`
-    plus a clean SPK CMake build/CTest inside the container.
-    `docs/development-environment.md` documents build/run and the mount
-    caveat for SELinux hosts.
-12. Added the `spk` repository skeleton: CMake project, C++20 CLI stub,
-    `SPEC.md`, CLI smoke test, README, `.gitignore`. Commands parse correctly
-    and return exit code 3 (`not implemented`) for package operations.
-13. Added the `packages` repository draft: SPKBUILD spec, `CHANNELS.md`,
-    category layout, and two labelled example recipes (`hello`, `zlib`) with
-    SHA-256 values computed from actual downloads on 2026-12-10. Recipes have
-    not been built in CI.
-14. Migrated the Fastfetch config and ASCII art byte-for-byte into
-    `config/fastfetch/`; added the fresh `config/os-release` with no `ID_LIKE`
-    and no Fedora branding.
-15. Added concise docs: architecture, build interface, development
-    environment, rolling-release strategy, milestones, SPK format summary,
-    SPKBUILD summary.
-16. Committed and pushed the main foundation:
-    `event-horizon` at `f756686c4c86a57245be9ae492c9d8d30a646441`.
-17. Created public GitHub repositories `SilenLinux/spk` and
-    `SilenLinux/packages`; pushed `spk` `main` at
-    `1435c6757937edf44fb12372f5f5d9c6151b9be9` and `packages` `main` at
-    `671f2de367b9b32c2090c210891d321c602d8229`.
-18. Verified all remote refs with `git ls-remote`; updated the `SilenLinux`
-    repository description to distinguish Fedora 1.x `main` from the
-    independent `event-horizon` branch.
+## Not done
 
-## Partially completed tasks
+- Independent GCC/glibc bootstrap and a merged `/usr` rootfs
+- Kernel download, signature check, config and build
+- SPK get, remove, search, sync, update, build and transactions
+- Package signing, repo indexes and binary releases
+- COSMIC and desktop packaging
+- UEFI ISO, installer and boot tests
 
-- None in the foundation scope. Complex implementation is intentionally left
-  to Codex. The Debian package versions inside the development image are not
-  yet locked, and no Silen sources are pinned yet.
+## Paths
 
-## Remaining tasks (foundation scope)
+- `/home/avren/SilenLinux`: main repo, `event-horizon`
+- `/home/avren/spk`: package manager
+- `/home/avren/packages`: recipes
+- `/home/avren/silen_fedora`: complete 1.x backup
 
-- None. This handoff/status update is the final foundation commit; only
-  documentation changed after the verified foundation commit.
-- Codex begins with milestone M1 (pinned source/toolchain manifest and
-  independent bootstrap). See “Exact next task for Codex”.
+## GitHub
 
-## Exact local paths
+- <https://github.com/SilenLinux/SilenLinux> (public, `main` is still Fedora 1.x)
+- <https://github.com/SilenLinux/spk> (public)
+- <https://github.com/SilenLinux/packages> (public)
+- <https://github.com/SilenLinux/silen_fedora> (private backup)
 
-| Path | Purpose |
-| --- | --- |
-| `/home/avren/SilenLinux` | Main project repo, branch `event-horizon` |
-| `/home/avren/spk` | Native package manager repo (not yet pushed) |
-| `/home/avren/packages` | Package recipes repo (not yet pushed) |
-| `/home/avren/silen_fedora` | Complete Fedora 1.x backup (also on GitHub) |
+## Commits
 
-## GitHub repositories
+Before the style cleanup:
 
-| Repository | Visibility | Status |
-| --- | --- | --- |
-| https://github.com/SilenLinux/SilenLinux | public | `event-horizon` pushed; `main` still Fedora 1.x |
-| https://github.com/SilenLinux/silen_fedora | private | Backup pushed; default branch `main` |
-| https://github.com/SilenLinux/spk | public | `main` pushed |
-| https://github.com/SilenLinux/packages | public | `main` pushed |
+- Main repo `event-horizon`: `8bcf6b42c9be1389776c1ff1c23ff86052e34545`
+  (`f756686c` started the foundation, `6e462da8` added container checks and
+  handoff updates).
+- `spk` `main`: `1435c6757937edf44fb12372f5f5d9c6151b9be9`
+- `packages` `main`: `671f2de367b9b32c2090c210891d321c602d8229`
+- Backup `main`: `3632d242810a35f51d5b8d37dc0bf6ae34d34e43`
 
-## Current branches and commits
+The style cleanup commits on `event-horizon`, `spk` and `packages` come after
+those. Use `git log -1` in each repo for the exact hashes.
 
-- Backup repo: `main` at `3632d242810a35f51d5b8d37dc0bf6ae34d34e43`;
-  additional pushed branches `Silen-Linux_gui`, `main-legacy-bash`; four tags.
-- New main repo: `event-horizon` foundation commit
-  `f756686c4c86a57245be9ae492c9d8d30a646441`, based on `main`
-  (`3632d242810a35f51d5b8d37dc0bf6ae34d34e43`). Verified foundation +
-  container/handoff tip: `6e462da8a705a14d77727fd3277f9300898e694f`. The
-  commit containing this metadata revision is the latest tip.
-- `spk`: `main` at `1435c6757937edf44fb12372f5f5d9c6151b9be9`.
-- `packages`: `main` at `671f2de367b9b32c2090c210891d321c602d8229`.
-- All remote heads verified with `git ls-remote` after push.
+## Backup
 
-## Backup location and verification
+- Local: `/home/avren/silen_fedora` (824 MB with `.git`)
+- Remote: private `SilenLinux/silen_fedora`, default branch `main`
+- Branches: `main`, `Silen-Linux_gui`, `main-legacy-bash`
+- Tags: `v1.0`, `v1.5`, `tar1.0`, `fedora-45-live-20261130`
+- The backup passed fsck, a manifest comparison and a remote push check.
 
-- Local: `/home/avren/silen_fedora` (824 MB including `.git`).
-- Remote: `https://github.com/SilenLinux/silen_fedora` (private, default
-  branch `main`).
-- Verified by `git fsck --full`, identical HEAD/tree/manifest, clean status,
-  and successful remote push of all branches and tags.
+## Files
 
-## Files created or modified
-
-Main repo (`/home/avren/SilenLinux`):
+Main repo:
 
 ```text
-.gitignore  README.md  STATUS.md  OPENCODE_HANDOFF.md  build.sh
+.gitignore  AGENTS.md  README.md  STATUS.md  OPENCODE_HANDOFF.md  build.sh
 bootstrap/{README.md,bootstrap.sh}
 kernel/{README.md,silen-kbuild}
 iso/{README.md,build-iso.sh}
@@ -152,168 +97,145 @@ docs/{architecture,build,development-environment,milestones,
       rolling-release,spk-format,spkbuild}.md
 ```
 
-SPK repo (`/home/avren/spk`):
+spk repo:
 
 ```text
-CMakeLists.txt  README.md  SPEC.md  .gitignore
+AGENTS.md  CMakeLists.txt  README.md  SPEC.md  .gitignore
 src/main.cpp
 include/spk/version.hpp
 tests/cli_smoke.sh
 ```
 
-Packages repo (`/home/avren/packages`):
+packages repo:
 
 ```text
-README.md  CHANNELS.md  .gitignore
+AGENTS.md  README.md  CHANNELS.md  .gitignore
 docs/SPKBUILD.md
 core/zlib/SPKBUILD
 extra/hello/SPKBUILD
 desktop/README.md
 ```
 
-All Fedora 1.x tracked files are staged as deletions on `event-horizon`; the
-only preserved Fedora-era assets are the Fastfetch configuration and ASCII art.
-
-## Commands already executed (abridged)
+## Commands run
 
 ```bash
-git -C /home/avren/SilenLinux status/remote -v/branch -a/log/tag
-git -C /home/avren/SilenLinux fsck --full   # on backup after move
+git status / remote -v / branch -a / log / fsck
 mv /home/avren/SilenLinux /home/avren/silen_fedora
 gh repo create SilenLinux/silen_fedora --private
-git -C /home/avren/silen_fedora push backup main \
-  refs/remotes/origin/Silen-Linux_gui:refs/heads/Silen-Linux_gui \
-  refs/remotes/origin/main-legacy-bash:refs/heads/main-legacy-bash --tags
+git push backup main Silen-Linux_gui main-legacy-bash --tags
 git init -b main /home/avren/SilenLinux
-git -C /home/avren/SilenLinux fetch /home/avren/silen_fedora main
-git -C /home/avren/SilenLinux checkout -b event-horizon FETCH_HEAD
-git -C /home/avren/SilenLinux rm -r .
-bash -n build.sh bootstrap/bootstrap.sh kernel/silen-kbuild iso/build-iso.sh \
-  spk/tests/cli_smoke.sh
+git fetch /home/avren/silen_fedora main
+git checkout -b event-horizon FETCH_HEAD
+git rm -r .
+bash -n build.sh bootstrap/bootstrap.sh kernel/silen-kbuild iso/build-iso.sh
 ./build.sh help
 ./build.sh kernel|bootstrap|packages|iso|all   # expected exit 1, pending
-./build.sh clean                               # exit 0, out/ only
+./build.sh clean
 ./kernel/silen-kbuild help|latest|--version 6.12.0|--version bad|clean
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release   # in spk/
-cmake --build build
-ctest --test-dir build --output-on-failure
+cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build
 sha256sum hello-2.12.1.tar.gz zlib-1.3.1.tar.gz
 cmp <backup fastfetch files> <new config/fastfetch files>
 sudo dnf -y install podman
 podman build --build-arg USER_ID="$(id -u)" -t silen-dev:trixie \
   -f config/container/Containerfile config/container
-podman run --rm --security-opt label=disable --userns=keep-id \
-  -v /home/avren/SilenLinux:/work/SilenLinux:z ... ./build.sh help
-git init -b main  # in spk/ and packages/
-git commit ...    # foundation commits
 gh repo create SilenLinux/spk --public
 gh repo create SilenLinux/packages --public
-git push -u origin main                       # spk, packages
-git push -u origin event-horizon              # SilenLinux
-gh repo edit SilenLinux/SilenLinux --description ...
+git push -u origin event-horizon   # also main in spk and packages
 ```
 
-## Successful tests
+## Tests that passed
 
-- Backup manifest comparison: pass.
-- `git fsck --full` on backup: pass.
-- Private backup repo push: pass (3 branches, 4 tags).
-- Secret/large-file scan of the Fedora repo: pass.
-- `bash -n` on all Bash entry points: pass.
-- `build.sh help`: exit 0. Pending stages: exit 1 with explicit pending
-  messages. Unknown command: nonzero. `build.sh clean`: exit 0 and only
-  recreates `out/` subdirectories.
-- `silen-kbuild help`: exit 0; `latest`/`--version 6.12.0`: exit 1 pending;
-  invalid version: rejected; `clean`: exit 0.
-- SPK CMake configure/build: pass with host GCC 16.2.1.
-- SPK CTest CLI smoke test: pass on the host and inside the container (help/
-  version 0, pending 3, unknown 2).
-- Development container: Podman 6.2.1 build pass with the pinned Debian
-  trixie-slim digest; image ID
-  `532e2cd6927a33af2bd5dcd4cbbdcfea1ff64cb7e44de04f1550352c655f976d`. GCC/G++
-  14.2, Rust 1.85, CMake 3.31, Meson 1.7, Ninja 1.12, Git 2.47, bison, flex,
-  bc, cpio, zstd, and pahole are present.
-- GitHub push verification: `git ls-remote` matches the local heads for
-  `SilenLinux` (`event-horizon`), `spk`, `packages`, and `silen_fedora`.
-- Fresh shallow clones from GitHub were tested: `SilenLinux` `build.sh help`
-  passes, `build.sh kernel` returns the explicit pending error, branding
-  assets exist, and no generated files are tracked. The cloned `spk` builds
-  and passes CTest; the cloned `packages` recipes contain the verified
-  checksums.
-- Fastfetch config and ASCII art byte-for-byte comparison: pass.
-- Example source checksums computed from real downloads:
-  `hello-2.12.1.tar.gz` =
-  `8d99142afd92576f30b0cd7cb42a8dc6809998bc5d607d88761f512e26c7db20`,
-  `zlib-1.3.1.tar.gz` =
+- Backup manifest comparison and `git fsck --full`.
+- Secret and large-file scan of the 1.x repo.
+- `bash -n` on all Bash entry points.
+- `build.sh help`: exit 0. Pending stages: exit 1 with clear messages.
+  Unknown command: nonzero. `clean`: exit 0 and only touches `out/`.
+- `silen-kbuild help`: exit 0. `latest` and `--version 6.12.0`: exit 1
+  pending. Invalid version: rejected. `clean`: exit 0.
+- SPK CMake build and CTest on the host and in the container.
+- Container image build with Podman 6.2.1 and the pinned Debian digest.
+- Fresh clones from GitHub re-passed the build help, pending kernel error, SPK
+  CTest and generated-file checks.
+- Fastfetch files match the 1.x copies byte for byte.
+- Example checksums came from real downloads:
+  `hello-2.12.1.tar.gz` is
+  `8d99142afd92576f30b0cd7cb42a8dc6809998bc5d607d88761f512e26c7db20` and
+  `zlib-1.3.1.tar.gz` is
   `9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23`.
+- Style cleanup re-checked `bash -n`, `build.sh help`, the pending kernel
+  error and the SPK CMake/CTest build.
 
-## Failed tests / workarounds
+## Tests that failed
 
-- Fetching the 800 MB pack from GitHub into the new repo exceeded the 300 s
-  command timeout (partial pack only). Workaround: seeded the new repository
-  from the verified local backup at `/home/avren/silen_fedora`. The resulting
-  base commit is identical to `origin/main`. No data was lost.
-- Podman was absent initially; it was installed from Fedora 45 repositories
-  (Podman 6.2.1) and the container was then built and tested successfully.
-- The first container-side SPK build reused a host-generated `build/`
-  directory and failed on the absolute-path mismatch. A clean build directory
-  inside the container passed; this limitation is documented in
-  `docs/development-environment.md`.
-- `./build.sh all` correctly stops at the bootstrap pending error; this is
-  expected, not a regression.
+- Pulling the 800 MB pack from GitHub into the new repo timed out after 300 s.
+  I seeded the repo from the local backup instead. The base commit is the same
+  as `origin/main`.
+- Podman was missing at first. I installed Podman 6.2.1 from Fedora 45 and the
+  container build passed.
+- The first container SPK build reused a host `build/` dir and failed on the
+  absolute-path mismatch. A clean build dir inside the container passed. This
+  is noted in `docs/development-environment.md`.
+- `./build.sh all` stops at the bootstrap pending error. That is expected.
 
 ## Known problems
 
-- Nothing is bootable yet; no toolchain, kernel, rootfs, ISO, or working SPK.
-- `main` currently remains the Fedora 1.x branch; `event-horizon` is the new
-  foundation branch. No merge or default-branch change has been made.
-- The development image base digest is pinned, but Debian package versions
-  inside it are resolved at build time; no package lockfile exists yet.
-- No Silen source archives or toolchain components are pinned yet.
-- The container image is local only; it has not been pushed to a registry.
+- Nothing boots. There is no toolchain, kernel package, rootfs, ISO or working
+  SPK.
+- `main` is still the Fedora 1.x branch. `event-horizon` is the foundation
+  branch and has not been merged.
+- The Debian base digest is pinned, but package versions in the dev image are
+  not locked and no Silen sources are pinned yet.
+- The dev image is local only and has not been pushed to a registry.
+- The style cleanup did not change any behavior. The pending stages still fail
+  as before.
 
-## Placeholder implementations
+## Placeholders
 
-These fail explicitly and must not be mistaken for working features:
+- `bootstrap/bootstrap.sh`: logs tools, exits 1 with a pending error.
+- `iso/build-iso.sh`: logs tools, exits 1 with a pending error.
+- `kernel/silen-kbuild`: build paths exit 1 with a pending error.
+- `build.sh packages`: exits 1 and needs a working `spk build`.
+- `spk` package commands: exit 3 with `not implemented`.
+- Example recipes: checksums are real, builds are untested.
 
-| Placeholder | Behavior |
-| --- | --- |
-| `bootstrap/bootstrap.sh` | Logs tools, exits 1 “bootstrap implementation pending” |
-| `iso/build-iso.sh` | Logs tools, exits 1 “ISO implementation pending” |
-| `kernel/silen-kbuild` build paths | Initializes workspace then exits 1 pending |
-| `build.sh packages` | Exits 1; requires a future `spk build` |
-| `spk` package commands | Exit 3 “not implemented”; no file operations |
-| Example recipes | Checksums verified by download; builds not tested |
-
-No placeholder reports success. No fake binaries, checksums, releases, or
+None of these report success. No fake binaries, checksums, releases or
 signatures exist.
 
-## Decisions made
+## Decisions
 
-- The Fedora 1.x workspace was moved (not copied) to `silen_fedora`, which is
-  both the local backup and the pushed private archive; this avoids deleting
-  the original and avoids duplicating an 800 MB object store.
-- New independent work uses a dedicated branch `event-horizon` based on the
-  existing `main` history. `main` remains the Fedora 1.x branch for now.
-- `spk` and `packages` are sibling repositories under `/home/avren`, matching
-  the requested workspace layout.
-- The development container uses Debian trixie and is explicitly not the
-  runtime base. Its base index digest is pinned in the Containerfile; the
-  built image was verified locally but not published.
-- `silen-kbuild` selects kernel sources by channel/version but does not yet do
-  discovery or verification; source verification is a hard requirement before
-  any build.
-- Example recipes are labelled, checksum-verified on 2026-12-10, and not
-  claimed to be CI-tested.
-- No Fedora installer, DNF configuration, or package scripts were carried
-  forward; only Fastfetch config/ASCII art and `os-release` branding are new or
-  migrated.
+- The 1.x workspace was moved to `/home/avren/silen_fedora` instead of copied.
+  This kept all files and history without duplicating the 800 MB repo.
+- New work lives on `event-horizon`, based on the old `main` history.
+- `spk` and `packages` are sibling repos under `/home/avren`.
+- The dev container uses Debian trixie. It is not the runtime base.
+- `silen-kbuild` only selects a channel or version for now. It doesn't resolve,
+  download or verify anything yet.
+- Example recipes are marked as examples. Their checksums were checked by
+  downloading the tarballs on 2026-12-10.
+- Only the Fastfetch config and ASCII art were kept from 1.x.
+- Style cleanup: comments are rare and short, docs sound human, em dashes are
+  out, and `AGENTS.md` now carries these rules in all three repos.
 
-## Exact next task for Codex
+## Style rules
 
-First verify the pushed foundation (`event-horizon`, `spk`, `packages`) and
-read `docs/architecture.md`, `docs/milestones.md`, and this handoff. Then start
-milestone M1: create a pinned source/toolchain manifest and container digest
-record, followed by the independent GCC/glibc stage-0/stage-1 bootstrap in
-`bootstrap/`. Do not start ISO assembly or claim bootability before a validated
-rootfs and an actual UEFI boot test exist.
+`AGENTS.md` exists in `SilenLinux`, `spk` and `packages`. Future agents should
+read it before editing. The short version:
+
+- Comments only for non-obvious code, security or tricky logic.
+- No banners or comments that restate the code.
+- Docs use short, simple sentences and a casual voice.
+- No em dashes, corporate wording or repeated info.
+- Keep security details, checksums and technical limits intact.
+- Prefer small scripts, clear names and predictable folders.
+- Don't fake success. Pending work fails with a clear message.
+- Don't claim bootable until a boot test has passed.
+
+## Next task for Codex
+
+Check the pushed branches and read `AGENTS.md`, `docs/architecture.md`,
+`docs/milestones.md` and this file. Start M1: pin the source and toolchain
+manifest and the container digest, then build the independent GCC/glibc
+stage-0/stage-1 bootstrap in `bootstrap/`.
+
+Don't start the ISO or claim bootability before a validated rootfs and a real
+UEFI boot test exist.

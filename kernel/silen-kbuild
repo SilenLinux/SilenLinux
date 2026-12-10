@@ -1,11 +1,5 @@
 #!/usr/bin/env bash
-#
-# silen-kbuild — kernel build entry point for Silen Linux 2.0.
-#
-# Foundation skeleton only: argument parsing, logging, workspace setup, safe
-# cleanup, and documented integration points. The actual kernel discovery,
-# download, verification, configuration, compilation, module staging, header
-# preparation, packaging, and validation are not implemented yet.
+# Kernel build entry point. The real build steps are still placeholders.
 
 set -euo pipefail
 
@@ -21,7 +15,7 @@ KERNEL_VERSION=""
 
 usage() {
     cat <<EOF
-silen-kbuild — Silen Linux kernel builder (foundation skeleton)
+silen-kbuild: Silen Linux kernel builder (foundation skeleton)
 
 Usage:
   silen-kbuild latest
@@ -108,61 +102,40 @@ clean_workspace() {
     log "kernel workspace clean"
 }
 
-# ---------------------------------------------------------------------------
-# Integration points for Codex. Each function is intentionally unimplemented
-# and must fail rather than fake success. Wire them into run_build() when the
-# real pipeline exists.
-# ---------------------------------------------------------------------------
-
+# Codex: these are stubs. Wire them into run_build when the real steps exist.
 discover_kernel_version() {
-    # Resolve the channel to a concrete upstream version (for example via
-    # kernel.org releases.json). Record the exact version and source URL in
-    # $KERNEL_WORK/metadata/.
     die "kernel version discovery is not implemented (integration point)"
 }
 
 download_source() {
-    # Download the kernel tarball into $KERNEL_WORK/sources and record its
-    # origin and SHA-256. No unpinned sources are allowed.
     die "kernel source download is not implemented (integration point)"
 }
 
 verify_source_signature() {
-    # Verify the tarball against the upstream signature and/or a pinned
-    # checksum. Fail closed. Never continue after a verification failure.
     die "kernel source signature verification is not implemented (integration point)"
 }
 
 configure_kernel() {
-    # Produce a Silen kernel configuration (UEFI, systemd, COSMIC/Wayland,
-    # PipeWire, common hardware) under $KERNEL_WORK/build.
     die "kernel configuration is not implemented (integration point)"
 }
 
 compile_kernel() {
-    # Compile the kernel and modules reproducibly with the pinned toolchain.
     die "kernel compilation is not implemented (integration point)"
 }
 
 stage_modules() {
-    # Install modules into a staging root and generate module metadata.
     die "kernel module staging is not implemented (integration point)"
 }
 
 prepare_headers() {
-    # Produce kernel headers needed by out-of-tree modules.
     die "kernel header preparation is not implemented (integration point)"
 }
 
 package_spk() {
-    # Build the kernel SPK package with metadata.toml, manifest.sha256, and
-    # root/. Do not emit a package until validation passes.
     die "kernel SPK packaging is not implemented (integration point)"
 }
 
 validate_build() {
-    # Validate the resulting artifacts (file inventory, module dependencies,
-    # package contents, and checksums) before publishing.
     die "kernel build validation is not implemented (integration point)"
 }
 

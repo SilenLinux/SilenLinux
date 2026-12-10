@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-#
-# Silen Linux 2.0 ISO stage — foundation stub.
-#
-# ISO assembly depends on a validated rootfs, kernel, initramfs, and GRUB
-# configuration produced by the other stages. This stub fails explicitly
-# rather than emitting a misleading or non-bootable image.
+# ISO placeholder. Needs a tested rootfs, kernel and GRUB setup first.
 
 set -euo pipefail
 

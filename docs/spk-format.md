@@ -1,9 +1,8 @@
-# SPK package format (draft)
+# SPK format (draft)
 
-The canonical draft lives in the sibling `spk` repository (`SPEC.md`). This is
-a summary for the main project.
+The full draft is in the spk repo (`SPEC.md`). This is the short version.
 
-## Artifact
+## Package file
 
 ```text
 package-version-release-x86_64.spk
@@ -13,26 +12,25 @@ package-version-release-x86_64.spk
     └── usr/
 ```
 
-The `.spk` file is a Zstandard-compressed tar archive. `root/` mirrors the
-target filesystem; `manifest.sha256` lists installed files; `metadata.toml`
+The `.spk` file is a zstd-compressed tar. `root/` mirrors the target
+filesystem. `manifest.sha256` lists installed files and `metadata.toml`
 describes the package.
 
-## Metadata fields
+The metadata fields are `name`, `version`, `release`, `architecture`,
+`description`, `license`, `upstream_url`, `depends`, `build_depends` and
+`installed_size`.
 
-`name`, `version`, `release`, `architecture`, `description`, `license`,
-`upstream_url`, `depends`, `build_depends`, `installed_size`.
-
-## Filesystem locations
+## Paths
 
 ```text
-/etc/spk/              configuration
-/etc/spk/repos.d/      repository definitions
-/var/lib/spk/          installed package database/state
-/var/cache/spk/        downloaded package cache
-/var/log/spk/          operation logs
+/etc/spk/              config
+/etc/spk/repos.d/      repos
+/var/lib/spk/          installed state
+/var/cache/spk/        package cache
+/var/log/spk/          logs
 ```
 
-## Command interface
+## Commands
 
 ```bash
 spk get PACKAGE
@@ -46,8 +44,7 @@ spk update
 spk build
 ```
 
-## Implementation state
+## Status
 
-Skeleton only. The CMake project and CLI stub exist, but package reading,
-writing, dependency resolution, installation, and verification are pending
-(Codex). Do not claim SPK works yet.
+Skeleton only. Package reading, writing, dependency handling and installs are
+pending. Don't claim SPK works yet.

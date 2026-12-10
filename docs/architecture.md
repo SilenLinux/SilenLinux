@@ -1,69 +1,67 @@
 # Architecture
 
-This document records target decisions and boundaries. It is not a build
-manual and it does not claim that any component works yet.
+This is what Silen 2.0 should become. None of it is finished.
 
-## Goals
+## Target
 
-Silen Linux 2.0 is an independent, rolling-release x86_64 distribution:
+Silen 2.0 is a rolling release for x86_64 UEFI machines.
 
-- UEFI only, GRUB, dracut, Linux kernel
-- glibc, systemd, merged `/usr`
-- NetworkManager, PipeWire + WirePlumber
-- Wayland, Mesa, COSMIC desktop
-- Native SPK package manager and SPKBUILD recipes
-- No Fedora or other distribution binary packages in the installed system
+- glibc, systemd and a merged `/usr`
+- Linux kernel, GRUB and dracut
+- NetworkManager, PipeWire with WirePlumber
+- Wayland and Mesa
+- COSMIC desktop
+- SPK packages and SPKBUILD recipes
+- no Fedora or other distro binaries in the installed system
 
-## Proposed boot flow
+## Boot
+
+The planned flow:
 
 ```text
 UEFI firmware
-  └── GRUB (EFI)
-        └── Linux kernel + dracut initramfs
-              └── systemd
-                    ├── NetworkManager
-                    ├── PipeWire / WirePlumber
-                    └── COSMIC session (Wayland)
+  -> GRUB
+    -> Linux kernel + dracut initramfs
+      -> systemd
+        -> NetworkManager
+        -> PipeWire / WirePlumber
+        -> COSMIC (Wayland)
 ```
 
-Every link above is a target, not a verified result. A boot claim requires an
-actual UEFI boot test.
+This is only a plan. We don't call it bootable until it boots on real UEFI or
+under OVMF.
 
-## Filesystem model
+## Filesystem
 
-- `/usr` is merged from the beginning; no split `/bin`, `/sbin`, or `/lib`.
-- `/etc` holds host configuration, `/var` holds mutable state.
-- SPK state lives in `/var/lib/spk`, cache in `/var/cache/spk`, logs in
-  `/var/log/spk`, and configuration/repositories in `/etc/spk` and
-  `/etc/spk/repos.d`.
-- Generated build data stays under the source workspace `out/` tree.
+- `/usr` is merged from day one. No split `/bin`, `/sbin` or `/lib`.
+- `/etc` holds config and `/var` holds mutable state.
+- SPK uses `/etc/spk` for config, `/etc/spk/repos.d` for repos, `/var/lib/spk`
+  for state, `/var/cache/spk` for downloads and `/var/log/spk` for logs.
+- Build files stay in `out/`.
 
-## Source and package policy
+## Sources and packages
 
-- The bootstrap toolchain, glibc, systemd, kernel, and userland are built from
-  pinned sources; no foreign distribution packages are installed.
-- The development container is not part of the runtime and must not supply
-  libraries or binaries to the installed system.
-- Reproducibility is only claimed after container digests, source archives,
-  and toolchain versions are pinned and verified.
-- Package recipes must carry verified source checksums. No invented checksums,
-  fake binaries, fake releases, or fake signatures.
+Everything in the installed system is built from pinned sources. No foreign
+distro packages. The dev container is only a tool, so don't copy its libraries
+into the rootfs.
 
-## Repository responsibilities
+We only claim reproducible builds after the container, sources and toolchain
+are pinned and tested.
 
-| Repository | Responsibility |
-| --- | --- |
-| `SilenLinux` | orchestration, bootstrap, kernel, ISO, branding, docs |
-| `spk` | package manager implementation and SPK format tooling |
-| `packages` | SPKBUILD recipes, channel policy, package metadata |
-| `silen_fedora` | archived Fedora-based 1.x history (private) |
+Recipes need real checksums. No fake binaries, releases or signatures.
 
-## Open decisions
+## Repos
 
-- Default filesystem and partition layout (UEFI system partition size, root
-  filesystem choice)
-- Installer design and live-session model
-- Package signing, repository metadata signing, and key custody
-- Mirroring and GitHub Releases layout for binary packages
-- Rollback/snapshot policy for a rolling release
-- Baseline kernel configuration and hardware enablement policy
+- SilenLinux: build scripts, bootstrap, kernel, ISO, branding and docs
+- spk: package manager
+- packages: recipes and channels
+- silen_fedora: archived 1.x tree (private)
+
+## Open questions
+
+- default filesystem and partition layout
+- installer and live session design
+- package and repo signing, and who holds the keys
+- mirrors and the GitHub Releases layout
+- rollback or snapshot policy
+- baseline kernel config and hardware support

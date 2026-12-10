@@ -1,31 +1,41 @@
 # Milestones
 
-Milestones are ordered. A later milestone does not start until the previous
-exit criteria are actually met and recorded.
+Each milestone starts only after the previous one is actually done.
 
-| ID | Milestone | Exit criteria | State |
-| --- | --- | --- | --- |
-| M0 | Foundation | Repositories, build controller, specs, branding, backup, handoff | Done |
-| M1 | Pinned toolchain | Source manifest, container digest, stage-0/1 compiler | Not started |
-| M2 | Base rootfs | glibc, systemd, merged `/usr`, no foreign packages, validation report | Not started |
-| M3 | Kernel | Pinned source, verified signature, config, modules, headers, SPK package | Not started |
-| M4 | SPK | Read/write `.spk`, metadata, manifest verification, install/remove/query | Not started |
-| M5 | Desktop | COSMIC, Wayland, Mesa, PipeWire/WirePlumber, NetworkManager integration | Not started |
-| M6 | ISO + installer | UEFI-only image boots under OVMF; installer completes a real install | Not started |
-| M7 | Rolling release | Testing/stable channels, signed metadata, reproducible builds, upgrades | Not started |
+## M0: Foundation
 
-## M0 checklist
+Done. Repos, build controller, specs, branding, backup and handoff.
 
-- [x] Fedora 1.x backed up locally and to a private GitHub repository
-- [x] Clean `event-horizon` branch based on preserved history
-- [x] Main project skeleton and build controller
-- [x] Kernel builder skeleton
-- [x] SPK and SPKBUILD draft specifications
-- [x] Fastfetch and ASCII art migrated; fresh `os-release`
-- [x] Final verification, commits, and pushes
+## M1: Toolchain
+
+Pinned source manifest, container digest, stage-0 and stage-1 compiler.
+
+## M2: Base rootfs
+
+glibc, systemd, merged `/usr`, no foreign packages, validation pass.
+
+## M3: Kernel
+
+Pinned source, verified signature, config, modules, headers and an SPK package.
+
+## M4: SPK
+
+Read and write `.spk`, metadata, manifest checks, install, remove and query.
+
+## M5: Desktop
+
+COSMIC, Wayland, Mesa, PipeWire/WirePlumber and NetworkManager.
+
+## M6: ISO and installer
+
+UEFI image boots under OVMF. The installer completes a real install.
+
+## M7: Rolling release
+
+Testing/stable channels, signed metadata, reproducible builds and upgrades.
 
 ## Rules
 
-- Never claim a distribution is bootable without an actual boot test.
-- Never publish fake binaries, checksums, or signatures.
-- Mark unfinished work as pending in `STATUS.md` and the handoff.
+- Don't claim bootable without a boot test.
+- Don't publish fake binaries, checksums or signatures.
+- Keep `STATUS.md` and the handoff honest.

@@ -1,6 +1,6 @@
-# kernel/
+# kernel
 
-Kernel build entry point for Silen Linux 2.0.
+Kernel build entry point.
 
 ## Commands
 
@@ -13,32 +13,31 @@ Kernel build entry point for Silen Linux 2.0.
 ./kernel/silen-kbuild help
 ```
 
-`latest`, `stable`, `lts`, and `--version` currently initialize the workspace
-and then exit with `kernel build implementation pending`. `clean` removes only
-`out/work/kernel` after path verification.
+The build commands set up the workspace and then exit with a pending error.
+`clean` only removes `out/work/kernel` after checking the path.
 
 ## Workspace
 
 ```text
 out/work/kernel/
-├── sources/    downloaded and verified source archives
-├── build/      configured/compiled kernel tree
-├── staging/    staged modules and installed files
-├── packages/   generated .spk packages
-├── headers/    prepared kernel headers
-└── metadata/   resolved versions, URLs, checksums, build logs
+├── sources/    downloaded source archives
+├── build/      configured and compiled tree
+├── staging/    staged modules and files
+├── packages/   generated .spk files
+├── headers/    prepared headers
+└── metadata/   versions, URLs, checksums and logs
 ```
 
-## Integration points (Codex)
+## What Codex needs to add
 
-- `discover_kernel_version` — resolve channel/version from pinned upstream data
-- `download_source` — fetch and record the exact tarball URL and SHA-256
-- `verify_source_signature` — verify signature/checksum, fail closed
-- `configure_kernel` — Silen configuration (UEFI, systemd, Wayland, PipeWire)
-- `compile_kernel` — build kernel and modules with the pinned toolchain
-- `stage_modules` — install modules and generate module metadata
-- `prepare_headers` — produce headers for out-of-tree modules
-- `package_spk` — build a kernel `.spk` only after validation
-- `validate_build` — validate artifacts, checksums, and module dependencies
+- `discover_kernel_version`: resolve the channel or version
+- `download_source`: fetch the tarball and record its hash
+- `verify_source_signature`: verify it, and fail closed
+- `configure_kernel`: make a Silen config for UEFI, systemd, Wayland and PipeWire
+- `compile_kernel`: build the kernel and modules
+- `stage_modules`: install modules and module metadata
+- `prepare_headers`: make headers for out-of-tree modules
+- `package_spk`: build the kernel package
+- `validate_build`: check files, modules and checksums
 
-Do not emit a package or claim success before `validate_build` passes.
+Don't emit a package before `validate_build` passes.

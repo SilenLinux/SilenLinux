@@ -1,21 +1,20 @@
-# bootstrap/
+# bootstrap
 
-Independent base-system construction for Silen Linux 2.0.
+This builds the base system from scratch: toolchain, glibc, systemd and the
+first rootfs.
 
-## Current status
+Skeleton only. `bootstrap.sh` logs its tools and exits with a pending error.
+It doesn't create a rootfs.
 
-Skeleton only. `bootstrap.sh` logs its environment and exits with
-`bootstrap implementation pending`. It never produces a rootfs.
+## Plan for Codex
 
-## Planned integration points (Codex)
-
-1. Pin every source archive and toolchain component by version and SHA-256.
+1. Pin every source and toolchain component.
 2. Build a stage-0 toolchain, then a stage-1 toolchain against the new sysroot.
-3. Build glibc and a matching systemd, keeping `/usr` merged from the start.
-4. Assemble a base rootfs with Linux headers, util-linux, kmod, dracut, GRUB,
-   NetworkManager, PipeWire/WirePlumber tooling, and SPK.
-5. Validate the rootfs (file inventory, dynamic loader, systemd units, no
-   foreign distribution packages) before handing it to the ISO stage.
+3. Build glibc and a matching systemd with `/usr` merged from the start.
+4. Add Linux headers, util-linux, kmod, dracut, GRUB, NetworkManager,
+   PipeWire/WirePlumber tools and SPK.
+5. Check the file list, loader, systemd units and foreign packages before the
+   ISO stage.
 
-No Fedora or other distribution binary packages may enter the installed
-system. The development container is not a runtime base.
+No Fedora or other distro packages go into the installed system. The dev
+container isn't a runtime base.

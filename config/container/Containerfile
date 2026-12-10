@@ -1,9 +1,5 @@
-# Silen Linux development environment.
-#
-# This image provides build tools only. It is NOT the Silen runtime base and
-# none of its packages are permitted to become part of the installed system.
-# The base index digest is pinned; Debian package versions inside the image
-# are not yet locked (see docs/development-environment.md).
+# Dev tools only. Never use these packages in the Silen runtime.
+# Base digest is pinned; package versions inside the image are not locked.
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 

@@ -1,41 +1,32 @@
-# Rolling-release strategy
+# Rolling release
 
-Silen Linux 2.0 “Event Horizon” is a rolling release. There is one product
-version (`2.0`) with continuous package updates; the codename stays
-`event-horizon`.
+Silen 2.0 is a rolling release. The version stays 2.0 and the codename stays
+`event-horizon`. Packages keep moving.
 
 ## Channels
 
-The `packages` repository defines two channels:
+The packages repo has `testing` and `stable`. New recipes go to testing first.
+They move to stable after a real build and a recorded check. Binary packages
+will go to GitHub Releases when the build and signing pipeline exists. We don't
+publish fake releases or signatures.
 
-| Channel | Purpose |
-| --- | --- |
-| `testing` | New or updated recipes after local build and smoke tests |
-| `stable` | Recipes promoted from testing after validation |
+## Versions
 
-Promotion is deliberate and recorded. Binary packages will be published as
-GitHub Releases; no binary releases or repository signatures are created until
-the build and signing pipeline exists.
+Packages are named `name-version-release-x86_64.spk`. `release` goes up when we
+rebuild the same upstream version. Dependencies live in `metadata.toml` and
+SPKBUILD.
 
-## Package versioning
+Kernel channels `latest`, `stable` and `lts` are build choices, not user package
+channels.
 
-- SPK package file: `name-version-release-x86_64.spk`.
-- `release` increments for rebuilds of the same upstream version.
-- Dependencies are declared explicitly in `metadata.toml` and SPKBUILD.
-- Kernel channels (`latest`, `stable`, `lts`) select build sources; they are
-  not the same thing as user-facing package channels.
+## Updates
 
-## Update policy (proposed)
+1. Build and test in `testing`.
+2. Save source checksums and a build manifest.
+3. Move to `stable` and publish checksummed files.
+4. Keep old metadata so a rollback is possible.
 
-1. Build and verify in `testing`.
-2. Record source checksums and a build manifest.
-3. Promote to `stable` and publish checksummed artifacts.
-4. Keep enough metadata for rollback to a previous package release.
+Snapshots, signing keys, mirrors and retention are still open. We don't claim
+reproducible builds yet.
 
-Snapshot/rollback policy, signing keys, mirrors, and retention rules are still
-open decisions. Reproducibility is not claimed until container and source pins
-are verified.
-
-## Release notes
-
-No releases exist yet. Do not upload placeholder binaries or claim bootability.
+No releases exist yet.

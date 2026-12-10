@@ -1,53 +1,52 @@
-# Build interface
+# Build
 
-`build.sh` is a safe dispatcher, not an implementation. It resolves project
-paths, initializes the output tree, logs every run, checks basic tools, and
-dispatches to component scripts. Unimplemented stages exit non-zero with an
-explicit “implementation pending” message.
+`build.sh` is a dispatcher. It sets up `out/`, writes a log, checks a few tools
+and runs the stage script. Stages that aren't written yet exit with a pending
+error.
 
 ## Commands
 
-| Command | Current behavior |
-| --- | --- |
-| `./build.sh bootstrap` | Dispatches to `bootstrap/bootstrap.sh`, which fails pending |
-| `./build.sh kernel [args]` | Dispatches to `kernel/silen-kbuild` (default `latest`), which fails pending |
-| `./build.sh packages` | Fails pending; requires a future SPK `build` command |
-| `./build.sh iso` | Dispatches to `iso/build-iso.sh`, which fails pending |
-| `./build.sh all` | Runs bootstrap → kernel → packages → iso, stopping at first failure |
-| `./build.sh clean` | Removes only verified directories under `out/` |
-| `./build.sh help` | Prints usage |
-
-## Output tree
-
-```text
-out/
-├── work/       scratch builds (kernel workspace under work/kernel)
-├── rootfs/     assembled base rootfs
-├── packages/   generated .spk packages
-├── iso/        generated images and manifests
-└── logs/       build and component logs
+```bash
+./build.sh bootstrap
+./build.sh kernel [args]
+./build.sh packages
+./build.sh iso
+./build.sh all
+./build.sh clean
+./build.sh help
 ```
 
-These directories are generated and must not be committed.
+The build stages aren't written yet. Only help, clean and the kernel argument
+parser work.
 
-## Logging and errors
+- `bootstrap` runs `bootstrap/bootstrap.sh`
+- `kernel` runs `kernel/silen-kbuild` and defaults to `latest`
+- `packages` needs a working `spk build`, which doesn't exist yet
+- `iso` runs `iso/build-iso.sh`
+- `all` runs the four build stages in order and stops at the first failure
+- `clean` removes only the generated dirs under `out/`
 
-- Each invocation writes a timestamped log under `out/logs/`.
-- Missing required host tools produce a clear error.
-- Missing optional tools produce a warning and a container hint.
-- No stage returns success unless it actually completed its work.
-- `all` stops at the first failing stage.
+## Output
 
-## Cleanup safety
+```text
+out/work/       scratch builds and kernel work
+out/rootfs/     base rootfs
+out/packages/   .spk files
+out/iso/        images and manifests
+out/logs/       logs
+```
 
-`./build.sh clean` resolves `out/` with `realpath`, refuses unexpected paths,
-and only deletes `out/work`, `out/rootfs`, `out/packages`, `out/iso`, and
-`out/logs`. `silen-kbuild clean` only deletes `out/work/kernel` after the same
-style of path verification. Neither command touches the host outside the
-workspace.
+Don't commit anything under `out/`.
 
-## Container
+## Safety
 
-Build and enter the Podman environment described in
-[development-environment.md](development-environment.md). Do not use the
-container's distribution as the Silen runtime base.
+Logs go to `out/logs`. Missing required tools stop the build. Missing optional
+tools print a warning with a container hint.
+
+No stage reports success unless it did the work. `clean` resolves paths first
+and refuses anything outside `out/`. `silen-kbuild clean` only removes
+`out/work/kernel`.
+
+The container setup is in
+[development-environment.md](development-environment.md). Don't use the
+container distro as the Silen runtime.

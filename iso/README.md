@@ -1,18 +1,16 @@
-# iso/
+# iso
 
-Bootable image assembly for Silen Linux 2.0.
+Bootable image assembly.
 
-## Current status
+Skeleton only. `build-iso.sh` checks for common tools and exits with a pending
+error. No image is produced.
 
-Skeleton only. `build-iso.sh` checks for common tools, logs, and exits with
-`ISO implementation pending`. No image is produced.
+## Plan for Codex
 
-## Planned pipeline (Codex)
-
-1. Require a validated rootfs, kernel, initramfs (dracut), and GRUB config.
-2. Build the UEFI-only El Torito image layout (no legacy BIOS path).
-3. Add branding, `os-release`, live-session configuration, and COSMIC session.
+1. Require a tested rootfs, kernel, dracut initramfs and GRUB config.
+2. Build a UEFI-only El Torito image. No legacy BIOS path.
+3. Add branding, `os-release`, the live session and COSMIC.
 4. Generate checksums and a build manifest.
-5. Boot the result under QEMU/OVMF and record the test before claiming it works.
+5. Boot it under QEMU/OVMF and record the result.
 
-The distribution is not bootable until an actual boot test has passed.
+The distro isn't bootable until a real boot test passes.

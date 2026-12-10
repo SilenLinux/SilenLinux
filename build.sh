@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-#
-# Silen Linux 2.0 — Event Horizon build controller.
-#
-# This script is intentionally a thin, safe dispatcher. Complex build stages
-# are owned by their component scripts and are not implemented yet. A stage
-# must never report success unless it actually performed its work.
+# Main build controller. Unfinished stages fail with a clear message.
 
 set -euo pipefail
 

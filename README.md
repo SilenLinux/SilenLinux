@@ -1,99 +1,78 @@
-# Silen Linux 2.0 — Event Horizon
+# Silen Linux 2.0 (Event Horizon)
 
-Silen Linux is an independent, rolling-release Linux distribution for x86_64
-UEFI systems. Version 2.0 “Event Horizon” replaces the Fedora-based 1.x
-prototype with a distribution built from its own toolchain, kernel, packages,
-and installer.
+Silen is an independent rolling release Linux distro for x86_64 UEFI systems.
+2.0 is a fresh start after the old Fedora-based 1.x builds.
 
-> **Status: foundation only — not bootable.** No toolchain, kernel package,
-> installed system, ISO, or working package manager exists yet. Every stage
-> reports “implementation pending” instead of faking success. See
-> [STATUS.md](STATUS.md) and [OPENCODE_HANDOFF.md](OPENCODE_HANDOFF.md).
+It's still early. Nothing boots yet. The build stages are skeletons and fail
+with an "implementation pending" error. See [STATUS.md](STATUS.md).
 
-## Target architecture
+## Target
 
-| Component | Decision |
-| --- | --- |
-| Base | Independent; glibc, merged `/usr`, no foreign binary packages |
-| Release model | Rolling release, started at 2.0 |
-| Architecture | x86_64, UEFI only |
-| Init / services | systemd |
-| Kernel | Linux, built by `silen-kbuild` |
-| Bootloader | GRUB |
-| Initramfs | dracut |
-| Networking | NetworkManager |
-| Audio | PipeWire with WirePlumber |
-| Graphics | Wayland, Mesa |
-| Desktop | COSMIC |
-| Packages | Native SPK format, Zstandard-compressed tar |
-| Build recipes | Bash-based SPKBUILD |
+- glibc, systemd and a merged `/usr`
+- Linux kernel, GRUB and dracut
+- NetworkManager, PipeWire, WirePlumber, Wayland and Mesa
+- COSMIC desktop
+- our own SPK package manager and SPKBUILD recipes
+- no Fedora packages in the installed system
 
-## Repositories
+## Repos
 
-The workspace contains three sibling repositories plus the archived 1.x tree:
+SilenLinux is the build repo: bootstrap, kernel, ISO, branding and docs.
+spk is the package manager. packages holds recipes. The old 1.x tree is kept
+in silen_fedora (private).
 
-```text
-workspace/
-├── SilenLinux/   orchestration, bootstrap, kernel, ISO, branding, docs
-├── spk/          native package manager (C++ / CMake)
-├── packages/     SPKBUILD recipes and channel policy
-└── silen_fedora/ archived Fedora-based 1.x (private GitHub backup)
-```
+- <https://github.com/SilenLinux/SilenLinux> (`event-horizon` branch)
+- <https://github.com/SilenLinux/spk>
+- <https://github.com/SilenLinux/packages>
+- <https://github.com/SilenLinux/silen_fedora> (private)
 
-- SilenLinux: <https://github.com/SilenLinux/SilenLinux> (branch `event-horizon`)
-- SPK: <https://github.com/SilenLinux/spk>
-- Packages: <https://github.com/SilenLinux/packages>
-- 1.x backup: <https://github.com/SilenLinux/silen_fedora> (private)
-
-## Main project layout
+## Layout
 
 ```text
 SilenLinux/
-├── bootstrap/     independent base-system construction
-├── kernel/        silen-kbuild entry point and integration points
-├── iso/           UEFI-only image assembly
-├── config/        os-release, Fastfetch, container, future system config
-├── docs/          architecture, build, release, milestones
-├── out/           generated only: work, rootfs, packages, iso, logs
-├── build.sh       build controller
+├── bootstrap/
+├── kernel/
+├── iso/
+├── config/
+├── docs/
+├── out/          generated files
+├── build.sh
 ├── STATUS.md
 └── OPENCODE_HANDOFF.md
 ```
 
-## Build controller
+The spk and packages repos sit next to this one in the workspace.
+
+## Build
 
 ```bash
-./build.sh bootstrap   # pending
-./build.sh kernel      # pending (dispatches to kernel/silen-kbuild)
-./build.sh packages    # pending
-./build.sh iso         # pending
-./build.sh all         # runs all stages; stops at the first failure
-./build.sh clean       # removes only verified paths under out/
+./build.sh bootstrap
+./build.sh kernel
+./build.sh packages
+./build.sh iso
+./build.sh all
+./build.sh clean
 ./build.sh help
 ```
 
-Generated files stay under `out/work/`, `out/rootfs/`, `out/packages/`,
-`out/iso/`, and `out/logs/`. Nothing outside `out/` is cleaned.
+The build stages aren't written yet. Only help, clean and the kernel argument
+parser work. Everything else exits with a pending error. Generated files go to
+`out/`, and nothing outside it is cleaned.
 
-Use the Podman development environment described in
-[docs/development-environment.md](docs/development-environment.md). It has the
-C/C++, Rust, CMake, Meson, Ninja, Git, and kernel build tools. Its distribution
-is not the Silen runtime base.
+The Podman container in `config/container` has the compilers and tools. It's
+only for development, not the Silen runtime. See
+[docs/development-environment.md](docs/development-environment.md).
 
-## Documentation
+## Docs
 
 - [Architecture](docs/architecture.md)
-- [Build interface](docs/build.md)
+- [Build](docs/build.md)
 - [Development environment](docs/development-environment.md)
-- [Rolling-release strategy](docs/rolling-release.md)
+- [Rolling release](docs/rolling-release.md)
 - [Milestones](docs/milestones.md)
 - [SPK format](docs/spk-format.md)
-- [SPKBUILD format](docs/spkbuild.md)
+- [SPKBUILD](docs/spkbuild.md)
 
-## History
-
-The Fedora-based Silen Linux 1.x implementation is preserved in full at
-`SilenLinux/silen_fedora` (private) and on the existing `main` branch history.
-The independent implementation is developed on `event-horizon`. No Fedora
-installer, package script, or distribution configuration is reused apart from
-the Fastfetch configuration and Silen ASCII art in `config/fastfetch/`.
+The Fedora 1.x code lives in silen_fedora and in the main branch history. New
+work happens on `event-horizon`. Only the Fastfetch config and ASCII art were
+kept from 1.x.
