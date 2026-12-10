@@ -1,7 +1,7 @@
 # OPENCODE_HANDOFF — Silen Linux 2.0 “Event Horizon”
 
-Last updated: 2026-12-10 (foundation milestone; final commit hashes are added
-after the first push — see the latest commits on `event-horizon`)
+Last updated: 2026-12-10 (foundation complete and pushed; this handoff update is
+the latest commit on `event-horizon`, see `git log` for the exact tip)
 
 ## Overall objective
 
@@ -56,9 +56,11 @@ packaging). Do not claim anything is bootable until it has actually booted.
     functions. Build commands fail pending; no kernel package is produced.
 11. Added `config/container/Containerfile` (Debian trixie, non-root `dev`
     user) with C/C++, Rust, Bash, CMake, Meson, Ninja, Git, kernel, ISO, and
-    QEMU/OVMF tools. Documented build/run in
-    `docs/development-environment.md`. Podman is not installed on this host,
-    so the image has **not** been built or tested yet.
+    QEMU/OVMF tools. Installed Podman on the host, pinned the Debian
+    trixie-slim index digest, built the image, and verified `build.sh help`
+    plus a clean SPK CMake build/CTest inside the container.
+    `docs/development-environment.md` documents build/run and the mount
+    caveat for SELinux hosts.
 12. Added the `spk` repository skeleton: CMake project, C++20 CLI stub,
     `SPEC.md`, CLI smoke test, README, `.gitignore`. Commands parse correctly
     and return exit code 3 (`not implemented`) for package operations.
@@ -72,22 +74,28 @@ packaging). Do not claim anything is bootable until it has actually booted.
 15. Added concise docs: architecture, build interface, development
     environment, rolling-release strategy, milestones, SPK format summary,
     SPKBUILD summary.
+16. Committed and pushed the main foundation:
+    `event-horizon` at `f756686c4c86a57245be9ae492c9d8d30a646441`.
+17. Created public GitHub repositories `SilenLinux/spk` and
+    `SilenLinux/packages`; pushed `spk` `main` at
+    `1435c6757937edf44fb12372f5f5d9c6151b9be9` and `packages` `main` at
+    `671f2de367b9b32c2090c210891d321c602d8229`.
+18. Verified all remote refs with `git ls-remote`; updated the `SilenLinux`
+    repository description to distinguish Fedora 1.x `main` from the
+    independent `event-horizon` branch.
 
 ## Partially completed tasks
 
-- Final git commits and pushes for `SilenLinux` (`event-horizon`), `spk`, and
-  `packages` are in progress at the time of this revision.
-- The development container is prepared but unbuilt because Podman is absent.
-- This handoff will receive final commit hashes and push results before the
-  session ends.
+- None in the foundation scope. Complex implementation is intentionally left
+  to Codex. The Debian package versions inside the development image are not
+  yet locked, and no Silen sources are pinned yet.
 
 ## Remaining tasks (foundation scope)
 
-- Create GitHub repositories `SilenLinux/spk` and `SilenLinux/packages`,
-  commit and push their foundation work.
-- Commit and push the `event-horizon` branch (no force-push, `main` untouched).
-- Record final commit hashes and test results here and in `STATUS.md`.
-- Update the GitHub description for `SilenLinux` to mention the new branch.
+- None. This handoff/status update is the final foundation commit; only
+  documentation changed after the verified foundation commit.
+- Codex begins with milestone M1 (pinned source/toolchain manifest and
+  independent bootstrap). See “Exact next task for Codex”.
 
 ## Exact local paths
 
@@ -102,19 +110,22 @@ packaging). Do not claim anything is bootable until it has actually booted.
 
 | Repository | Visibility | Status |
 | --- | --- | --- |
-| https://github.com/SilenLinux/SilenLinux | public | Existing; new work on branch `event-horizon` |
+| https://github.com/SilenLinux/SilenLinux | public | `event-horizon` pushed; `main` still Fedora 1.x |
 | https://github.com/SilenLinux/silen_fedora | private | Backup pushed; default branch `main` |
-| https://github.com/SilenLinux/spk | planned public | Not created yet |
-| https://github.com/SilenLinux/packages | planned public | Not created yet |
+| https://github.com/SilenLinux/spk | public | `main` pushed |
+| https://github.com/SilenLinux/packages | public | `main` pushed |
 
 ## Current branches and commits
 
 - Backup repo: `main` at `3632d242810a35f51d5b8d37dc0bf6ae34d34e43`;
   additional pushed branches `Silen-Linux_gui`, `main-legacy-bash`; four tags.
-- New main repo: `event-horizon`, based on `origin/main`
-  (`3632d242810a35f51d5b8d37dc0bf6ae34d34e43`); foundation commit pending.
-- `spk` and `packages`: local files created; Git repositories not initialized
-  yet.
+- New main repo: `event-horizon` at
+  `f756686c4c86a57245be9ae492c9d8d30a646441`, based on `main`
+  (`3632d242810a35f51d5b8d37dc0bf6ae34d34e43`). The commit containing this
+  handoff update is the latest tip.
+- `spk`: `main` at `1435c6757937edf44fb12372f5f5d9c6151b9be9`.
+- `packages`: `main` at `671f2de367b9b32c2090c210891d321c602d8229`.
+- All remote heads verified with `git ls-remote` after push.
 
 ## Backup location and verification
 
@@ -187,6 +198,18 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 sha256sum hello-2.12.1.tar.gz zlib-1.3.1.tar.gz
 cmp <backup fastfetch files> <new config/fastfetch files>
+sudo dnf -y install podman
+podman build --build-arg USER_ID="$(id -u)" -t silen-dev:trixie \
+  -f config/container/Containerfile config/container
+podman run --rm --security-opt label=disable --userns=keep-id \
+  -v /home/avren/SilenLinux:/work/SilenLinux:z ... ./build.sh help
+git init -b main  # in spk/ and packages/
+git commit ...    # foundation commits
+gh repo create SilenLinux/spk --public
+gh repo create SilenLinux/packages --public
+git push -u origin main                       # spk, packages
+git push -u origin event-horizon              # SilenLinux
+gh repo edit SilenLinux/SilenLinux --description ...
 ```
 
 ## Successful tests
@@ -202,7 +225,15 @@ cmp <backup fastfetch files> <new config/fastfetch files>
 - `silen-kbuild help`: exit 0; `latest`/`--version 6.12.0`: exit 1 pending;
   invalid version: rejected; `clean`: exit 0.
 - SPK CMake configure/build: pass with host GCC 16.2.1.
-- SPK CTest CLI smoke test: pass (help/version 0, pending 3, unknown 2).
+- SPK CTest CLI smoke test: pass on the host and inside the container (help/
+  version 0, pending 3, unknown 2).
+- Development container: Podman 6.2.1 build pass with the pinned Debian
+  trixie-slim digest; image ID
+  `532e2cd6927a33af2bd5dcd4cbbdcfea1ff64cb7e44de04f1550352c655f976d`. GCC/G++
+  14.2, Rust 1.85, CMake 3.31, Meson 1.7, Ninja 1.12, Git 2.47, bison, flex,
+  bc, cpio, zstd, and pahole are present.
+- GitHub push verification: `git ls-remote` matches the local heads for
+  `SilenLinux` (`event-horizon`), `spk`, `packages`, and `silen_fedora`.
 - Fastfetch config and ASCII art byte-for-byte comparison: pass.
 - Example source checksums computed from real downloads:
   `hello-2.12.1.tar.gz` =
@@ -216,19 +247,24 @@ cmp <backup fastfetch files> <new config/fastfetch files>
   command timeout (partial pack only). Workaround: seeded the new repository
   from the verified local backup at `/home/avren/silen_fedora`. The resulting
   base commit is identical to `origin/main`. No data was lost.
-- Podman/buildah are not installed on the host, so the container image could
-  not be built. The Containerfile is unverified beyond inspection.
+- Podman was absent initially; it was installed from Fedora 45 repositories
+  (Podman 6.2.1) and the container was then built and tested successfully.
+- The first container-side SPK build reused a host-generated `build/`
+  directory and failed on the absolute-path mismatch. A clean build directory
+  inside the container passed; this limitation is documented in
+  `docs/development-environment.md`.
 - `./build.sh all` correctly stops at the bootstrap pending error; this is
   expected, not a regression.
 
 ## Known problems
 
 - Nothing is bootable yet; no toolchain, kernel, rootfs, ISO, or working SPK.
-- `event-horizon`, `spk`, and `packages` are not pushed yet at this revision.
-- Container image is unbuilt/unverified; Debian trixie tag is not digest-pinned.
 - `main` currently remains the Fedora 1.x branch; `event-horizon` is the new
-  foundation branch.
-- The GitHub `SilenLinux` description still describes the Fedora 1.x project.
+  foundation branch. No merge or default-branch change has been made.
+- The development image base digest is pinned, but Debian package versions
+  inside it are resolved at build time; no package lockfile exists yet.
+- No Silen source archives or toolchain components are pinned yet.
+- The container image is local only; it has not been pushed to a registry.
 
 ## Placeholder implementations
 
@@ -256,7 +292,8 @@ signatures exist.
 - `spk` and `packages` are sibling repositories under `/home/avren`, matching
   the requested workspace layout.
 - The development container uses Debian trixie and is explicitly not the
-  runtime base. Its tag is not yet pinned by digest.
+  runtime base. Its base index digest is pinned in the Containerfile; the
+  built image was verified locally but not published.
 - `silen-kbuild` selects kernel sources by channel/version but does not yet do
   discovery or verification; source verification is a hard requirement before
   any build.

@@ -17,8 +17,9 @@ Last updated: 2026-12-10
 | SPK package manager | Skeleton | CLI stub and CMake project; no package logic |
 | Package recipes | Draft | SPKBUILD spec and examples; not built in CI |
 | Branding | Done | `os-release`, Fastfetch config, ASCII art migrated |
-| Development container | Prepared, unbuilt | `config/container/Containerfile`; not tested on host |
-| Reproducibility | Not claimed | Container and sources are not digest/checksum pinned yet |
+| Development container | Built and smoke-tested | Debian trixie base digest pinned; image ID recorded in handoff |
+| Reproducibility | Partially pinned | Base digest pinned; Debian packages and sources not fully locked |
+| GitHub repositories | Pushed | `event-horizon`; `spk` and `packages` `main`; private backup |
 
 ## Verified locally
 
@@ -26,8 +27,12 @@ Last updated: 2026-12-10
   `3632d242810a35f51d5b8d37dc0bf6ae34d34e43`, identical tree manifest.
 - Private backup push: 3 branches and 4 tags.
 - Fastfetch files copied byte-for-byte from the 1.x tree.
-- `build.sh` and `silen-kbuild` argument parsing/cleanup tests are recorded in
-  `OPENCODE_HANDOFF.md`.
+- `build.sh` help/clean and pending-stage failure behavior; `silen-kbuild`
+  argument parsing and cleanup; SPK CMake build and CLI CTest on the host and
+  inside the Podman container.
+- Development container built successfully with Podman 6.2.1 and the pinned
+  Debian trixie-slim digest.
+- GitHub pushes verified with `git ls-remote` for all four repositories.
 
 ## Not implemented
 

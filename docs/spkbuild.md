@@ -15,8 +15,8 @@ arch="x86_64"
 depends=("glibc")
 makedepends=("gcc" "make")
 
-source="https://ftp.gnu.org/gnu/hello/hello-${version}.tar.gz"
-sha256="..."
+source=("https://ftp.gnu.org/gnu/hello/hello-${version}.tar.gz")
+sha256sums=("...")
 
 build() {
     ./configure --prefix=/usr

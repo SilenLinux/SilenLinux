@@ -5,7 +5,7 @@ exit criteria are actually met and recorded.
 
 | ID | Milestone | Exit criteria | State |
 | --- | --- | --- | --- |
-| M0 | Foundation | Repositories, build controller, specs, branding, backup, handoff | In progress (this handoff) |
+| M0 | Foundation | Repositories, build controller, specs, branding, backup, handoff | Done |
 | M1 | Pinned toolchain | Source manifest, container digest, stage-0/1 compiler | Not started |
 | M2 | Base rootfs | glibc, systemd, merged `/usr`, no foreign packages, validation report | Not started |
 | M3 | Kernel | Pinned source, verified signature, config, modules, headers, SPK package | Not started |
@@ -22,7 +22,7 @@ exit criteria are actually met and recorded.
 - [x] Kernel builder skeleton
 - [x] SPK and SPKBUILD draft specifications
 - [x] Fastfetch and ASCII art migrated; fresh `os-release`
-- [ ] Final verification, commits, and pushes (in progress)
+- [x] Final verification, commits, and pushes
 
 ## Rules
 
