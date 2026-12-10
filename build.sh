@@ -38,17 +38,15 @@ Usage:
   ./build.sh <command> [arguments]
 
 Commands:
-  bootstrap   Build the independent base system (implementation pending)
+  bootstrap   Build the cross toolchain and sysroot
   kernel      Build the Linux kernel (see kernel/silen-kbuild)
-  packages    Build SPK binary packages (implementation pending)
+  spk         Compile the pinned SPK submodule
+  packages    Build the first command-line packages with SPK
   installer   Build the Qt6 installer (implementation pending)
-  iso         Assemble the bootable ISO (implementation pending)
-  all         Run bootstrap, kernel, packages, installer, and iso in order
+  iso         Assemble the live ISO (or run iso smoke)
+  all         Run kernel, bootstrap, packages, and iso in order
   clean       Remove generated data under out/ only
   help        Show this help
-
-The commands are placeholders except for clean/help. Stages that are not
-implemented exit with an explicit "implementation pending" error.
 
 Generated files stay under:
   out/work/  out/rootfs/  out/packages/  out/installer/  out/iso/  out/logs/
@@ -56,13 +54,11 @@ EOF
 }
 
 init_output_tree() {
-    mkdir -p \
-        "$OUT_DIR/work" \
-        "$OUT_DIR/rootfs" \
-        "$OUT_DIR/packages" \
-        "$OUT_DIR/installer" \
-        "$OUT_DIR/iso" \
-        "$LOG_DIR"
+    local dir
+    for dir in "$OUT_DIR" "$OUT_DIR/work" "$OUT_DIR/rootfs" "$OUT_DIR/packages" "$OUT_DIR/installer" "$OUT_DIR/iso" "$LOG_DIR"; do
+        [[ "$(realpath -m -- "$dir")" == "$dir" ]] || die "unsafe output directory: $dir"
+        mkdir -p -- "$dir"
+    done
 }
 
 init_logging() {
@@ -85,22 +81,6 @@ require_commands() {
     fi
 }
 
-report_optional_tools() {
-    local cmd
-    local missing=()
-    for cmd in "$@"; do
-        if ! command -v "$cmd" >/dev/null 2>&1; then
-            missing+=("$cmd")
-        fi
-    done
-    if ((${#missing[@]} > 0)); then
-        log "warning: optional tool(s) not found on this host: ${missing[*]}"
-        log "hint: use the development container described in docs/development-environment.md"
-    else
-        log "dependency check: all listed optional tools are available"
-    fi
-}
-
 run_component() {
     local script="$1"
     shift
@@ -113,32 +93,76 @@ run_component() {
 
 cmd_bootstrap() {
     log "stage: bootstrap"
-    require_commands git tar
-    report_optional_tools podman buildah
+    require_commands podman curl sha512sum
     run_component "$BOOTSTRAP_SCRIPT" "$@"
 }
 
 cmd_kernel() {
     local -a args=("$@")
     log "stage: kernel"
-    require_commands git tar
-    report_optional_tools make gcc bison flex bc perl cpio zstd curl xz
+    require_commands podman curl gpg gpgv xz
     if ((${#args[@]} == 0)); then
         args=(latest)
     fi
     run_component "$KERNEL_SCRIPT" "${args[@]}"
 }
 
+cmd_spk() {
+    local go="${GO:-go}" expected
+    require_commands git
+    expected="$(git -C "$PROJECT_ROOT" ls-files --stage -- spk | awk '$1 == "160000" {print $2}')"
+    [[ -n "$expected" ]] || die "missing SPK submodule pin"
+    if [[ ! -f "$PROJECT_ROOT/spk/go.mod" ]]; then
+        git -C "$PROJECT_ROOT" submodule update --init -- spk
+    fi
+    [[ "$(git -C "$PROJECT_ROOT/spk" rev-parse HEAD)" == "$expected" ]] ||
+        die "SPK revision differs from the pin. Run git submodule update -- spk."
+    [[ -z "$(git -C "$PROJECT_ROOT/spk" status --porcelain --untracked-files=normal)" ]] ||
+        die "SPK submodule has local changes"
+    mkdir -p "$OUT_DIR/work/go-cache" "$OUT_DIR/work/go-mod"
+    if command -v "$go" >/dev/null; then
+        (
+            cd -- "$PROJECT_ROOT/spk"
+            GOCACHE="$OUT_DIR/work/go-cache" GOMODCACHE="$OUT_DIR/work/go-mod" \
+                CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$go" build -trimpath -o "$OUT_DIR/work/spk" .
+        )
+    else
+        require_commands podman
+        [[ "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] ||
+            die "rootless Podman is required"
+        podman run --rm --pull=never --cap-drop=ALL --security-opt no-new-privileges \
+            --security-opt label=disable --userns=keep-id --user "$(id -u):$(id -g)" \
+            -v "$PROJECT_ROOT/spk:/spk:ro" -v "$OUT_DIR/work:/output:rw" -w /spk \
+            --env GOCACHE=/output/go-cache --env GOMODCACHE=/output/go-mod \
+            --env CGO_ENABLED=0 --env GOOS=linux --env GOARCH=amd64 \
+            "${SILEN_DEV_IMAGE:-localhost/silen-dev:trixie}" \
+            go build -buildvcs=false -trimpath -o /output/spk .
+    fi
+}
+
 cmd_packages() {
     log "stage: packages"
-    require_commands git tar
-    if ! command -v spk >/dev/null 2>&1; then
-        die "package build integration is pending: build and install SPK first (see $PACKAGES_REPO and docs/spk-format.md)"
-    fi
-    if [[ ! -d "$PACKAGES_REPO" ]]; then
-        die "package repository not found at $PACKAGES_REPO"
-    fi
-    die "package build integration is pending: 'spk build' is not implemented yet"
+    [[ -n "${SPK_BUILD_IMAGE:-}" ]] || die "set SPK_BUILD_IMAGE to a verified Silen build image digest"
+    cmd_spk
+    local name scratch
+    scratch="$(mktemp -d "$OUT_DIR/work/package-recipes-XXXXXXXX")"
+    mkdir "$scratch/tmp"
+    for name in hello fastfetch vim nano tree; do
+        mkdir "$scratch/$name"
+        cp -- "$PACKAGES_REPO/extra/$name/SPKBUILD" "$scratch/$name/"
+        (
+            cd -- "$scratch/$name"
+            TMPDIR="$scratch/tmp" "$OUT_DIR/work/spk" build
+        ) || die "package build failed. Logs and staged files are in $scratch"
+    done
+    local archive
+    for archive in "$scratch"/*/*.spk; do
+        "$OUT_DIR/work/spk" verify "$archive"
+    done
+    for archive in "$scratch"/*/*.spk; do
+        mv -T -- "$archive" "$OUT_DIR/packages/${archive##*/}"
+    done
+    rm -rf -- "$scratch"
 }
 
 cmd_installer() {
@@ -149,16 +173,15 @@ cmd_installer() {
 cmd_iso() {
     log "stage: iso"
     require_commands git tar
-    report_optional_tools xorriso mksquashfs grub-mkrescue mtools
+    cmd_spk
     run_component "$ISO_SCRIPT" "$@"
 }
 
 cmd_all() {
-    log "stage: all (bootstrap -> kernel -> packages -> installer -> iso)"
-    cmd_bootstrap
+    log "stage: all (kernel -> bootstrap -> packages -> iso)"
     cmd_kernel
+    cmd_bootstrap
     cmd_packages
-    cmd_installer
     cmd_iso
 }
 
@@ -196,6 +219,7 @@ main() {
     case "$command" in
         bootstrap) cmd_bootstrap "$@" ;;
         kernel)    cmd_kernel "$@" ;;
+        spk)       cmd_spk "$@" ;;
         packages)  cmd_packages "$@" ;;
         installer) cmd_installer "$@" ;;
         iso)       cmd_iso "$@" ;;

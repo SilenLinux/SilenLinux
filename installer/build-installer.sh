@@ -46,4 +46,4 @@ fi
 log "installer implementation is pending"
 log "planned features: disk selection, partitioning, UEFI, ext4, user setup,"
 log "  locale, timezone, base system, COSMIC, GRUB and progress"
-die "installer implementation pending (Codex): no installer was produced"
+die "installer implementation pending: no installer was produced"

@@ -1,46 +1,17 @@
-# kernel
+# Kernel
 
-Kernel build entry point.
+`./build.sh kernel` builds the latest stable kernel reported by kernel.org.
+Use `./build.sh kernel --version VERSION` for a specific stable version.
 
-## Commands
+The build needs the rootless Podman image from
+[the development setup](../docs/development-environment.md), Go, curl, GnuPG,
+Python and xz. Set `JOBS` to change the number of compile jobs. The
+configuration in `kernel/config` targets the first x86_64 UEFI test system.
 
-```bash
-./kernel/silen-kbuild
-./kernel/silen-kbuild latest
-./kernel/silen-kbuild --version 6.12.0
-./kernel/silen-kbuild clean
-./kernel/silen-kbuild help
-```
+The builder verifies the source signature against a pinned kernel.org key
+before extraction. It writes and checks the kernel and header packages
+under `out/packages/`. It keeps cached downloads under `out/work/kernel/`
+and logs under `out/logs/`. A failed build keeps its working directory.
+Set `SILEN_KEEP_WORK=1` to retain the working directory on success as well.
 
-The default command and `latest` both mean the latest stable upstream kernel.
-Release candidates are not selected automatically. `--version` can select a
-specific version.
-
-The build commands set up the workspace and then exit with a pending error.
-`clean` only removes `out/work/kernel` after checking the path.
-
-## Workspace
-
-```text
-out/work/kernel/
-├── sources/    downloaded source archives
-├── build/      configured and compiled tree
-├── staging/    staged modules and files
-├── packages/   generated .spk files
-├── headers/    prepared headers
-└── metadata/   versions, URLs, checksums and logs
-```
-
-## What Codex needs to add
-
-- `discover_kernel_version`: resolve the latest stable version or an explicit one
-- `download_source`: fetch the tarball and record its hash
-- `verify_source_signature`: verify it, and fail closed
-- `configure_kernel`: make a Silen config for UEFI, systemd, Wayland and PipeWire
-- `compile_kernel`: build the kernel and modules
-- `stage_modules`: install modules and module metadata
-- `prepare_headers`: make headers for out-of-tree modules
-- `package_spk`: build the kernel package
-- `validate_build`: check files, modules and checksums
-
-Don't emit a package before `validate_build` passes.
+`./build.sh kernel clean` clears the kernel workspace and its source cache.

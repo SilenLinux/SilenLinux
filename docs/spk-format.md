@@ -85,4 +85,5 @@ spk build
 
 SPK reads and verifies packages, syncs and queries a configured signed index,
 and installs and removes binaries in an explicit disposable root. Package
-creation, live installs and upgrades are pending.
+creation from a staged root is available through `spk pack`. Live installs
+and upgrades are pending.

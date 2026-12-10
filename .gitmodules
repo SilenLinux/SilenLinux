@@ -1,0 +1,3 @@
+[submodule "spk"]
+	path = spk
+	url = https://github.com/SilenLinux/spk.git

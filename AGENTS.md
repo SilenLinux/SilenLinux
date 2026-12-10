@@ -10,7 +10,7 @@ Keep Silen simple and natural.
 - Avoid em dashes, corporate words, repeated info and huge heading/table/bullet structures.
 - Keep security requirements and important technical details.
 - Permanent text says Silen Linux or Silen. Keep 2.0, Event Horizon and the branch name out of permanent infrastructure. Release-specific names belong in `config/os-release`, announcements or historical notes.
-- Keep STATUS.md and OPENCODE_HANDOFF.md detailed enough for another agent to continue.
+- Keep local progress and handoff files detailed. Never track or publish them.
 
 ## Architecture
 
