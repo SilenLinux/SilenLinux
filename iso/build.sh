@@ -19,6 +19,8 @@ grep -Eq '^ID=(silen|"silen")$' "$root/usr/lib/os-release" && ! grep -q '^ID_LIK
 [[ -x "$out/work/spk" ]] || die "the pinned SPK binary is missing"
 [[ -x "$root/usr/bin/dracut" ]] ||
     die "the independent root does not contain Dracut and its runtime dependencies"
+read -r glibc_version < "$out/work/bootstrap/glibc-version" || die "missing glibc build version"
+[[ "$glibc_version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "invalid glibc version"
 [[ -f "$out/work/kernel/selected" ]] || die "no kernel selected by the build controller"
 read -r version revision < "$out/work/kernel/selected"
 revision="${revision:-1}"
@@ -90,6 +92,7 @@ hash_tree() {
 inputs="$( {
     hash_tree -C "$root"
     sha256sum "$kernel" "$wifi_firmware" "$graphics_firmware" "$out/work/spk" "$project/iso/build.sh" "$project/config/fastfetch/"*
+    sha256sum "$out/work/bootstrap/glibc-version"
     hash_tree -C "$work/grub"
     podman image inspect --format '{{.Id}}' "$image"
 } | sha256sum | cut -d' ' -f1)"
@@ -133,7 +136,46 @@ chmod 4755 "$scratch/root/usr/bin/sudo"
 for tool in halt poweroff reboot; do
     ln -sfn systemctl "$scratch/root/usr/bin/$tool"
 done
-for package in "$kernel" "$wifi_firmware" "$graphics_firmware"; do
+
+glibc_archive="glibc-$glibc_version-1-x86_64.spk"
+glibc_source="$out/work/bootstrap/sources/glibc-$glibc_version.tar.xz"
+glibc_root="$scratch/glibc"
+for path in usr/lib/ld-linux-x86-64.so.2 usr/lib/lib{c,m}.so.6 \
+    usr/lib/lib{anl,BrokenLocale,mvec,nsl,rt,thread_db,util}.so.1 \
+    usr/lib/lib{c_malloc_debug,pthread}.so.0 \
+    usr/lib/lib{dl,resolv,nss_compat,nss_db,nss_dns,nss_files,nss_hesiod}.so.2 \
+    usr/lib/{gconv,libmemusage.so,libpcprofile.so} usr/libexec/getconf usr/share/i18n \
+    usr/bin/{gencat,getconf,getent,iconv,ldd,ldconfig,locale,localedef,makedb,mtrace,pldd,sotruss,sprof,zdump,zic}; do
+    install -d "$glibc_root/${path%/*}"
+    mv -T -- "$scratch/root/$path" "$glibc_root/$path"
+done
+install -d "$glibc_root/usr/share/licenses/glibc"
+tar -xf "$glibc_source" --strip-components=1 -C "$glibc_root/usr/share/licenses/glibc" \
+    "glibc-$glibc_version/COPYING.LIB" "glibc-$glibc_version/LICENSES"
+cat > "$scratch/glibc.toml" <<META
+name = "glibc"
+version = "$glibc_version"
+release = 1
+architecture = "x86_64"
+description = "GNU C library runtime"
+license = "LGPL-2.1-or-later"
+upstream_url = "https://www.gnu.org/software/libc/"
+META
+glibc_stamp="$out/cache/$glibc_archive.sha256"
+glibc_package="$out/packages/$glibc_archive"
+glibc_key="$( { hash_tree -C "$glibc_root"; sha256sum < "$scratch/glibc.toml"; } | sha256sum | cut -d' ' -f1)"
+if [[ -f "$glibc_package" && -f "$glibc_stamp" &&
+      "$(cat "$glibc_stamp")" == "$(printf '%s\n' "$glibc_key"; sha256sum < "$glibc_package")" ]] &&
+    "$out/work/spk" verify "$glibc_package"; then
+    printf 'Using %s\n' "$glibc_archive"
+else
+    (cd -- "$scratch"; "$out/work/spk" pack glibc.toml glibc)
+    "$out/work/spk" verify "$scratch/$glibc_archive"
+    { printf '%s\n' "$glibc_key"; sha256sum < "$scratch/$glibc_archive"; } > "$scratch/glibc.sha256"
+    mv -T -- "$scratch/$glibc_archive" "$glibc_package"
+    mv -T -- "$scratch/glibc.sha256" "$glibc_stamp"
+fi
+for package in "$glibc_package" "$kernel" "$wifi_firmware" "$graphics_firmware"; do
     "$out/work/spk" --root "$scratch/root" get "$package"
 done
 images=("$scratch/root/boot"/vmlinuz-*)

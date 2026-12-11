@@ -2,8 +2,9 @@
 
 SPK installs binary packages. Run `spk verify ./NAME.spk` to check a local
 archive and `sudo spk get ./NAME.spk` to install it on Silen. `sudo spk ls`
-lists registered packages and `sudo spk rm NAME` removes a package. Changes
-made in the live session are temporary.
+lists registered packages and `sudo spk rm NAME` removes a package. The
+live image registers the glibc runtime, kernel and firmware. Other base
+packages still need inventory. Live-session changes are temporary.
 
 Silen uses one rolling package repository. `core`, `extra` and `desktop`
 organize the [source recipes](https://github.com/SilenLinux/packages).

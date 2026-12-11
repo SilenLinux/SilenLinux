@@ -205,6 +205,10 @@ BUILD
 . "$project/bootstrap/network.sh"
 . "$project/bootstrap/network-manager.sh"
 
+glibc_version="${glibc#glibc-}"
+printf '%s\n' "${glibc_version%.tar.xz}" > "$work/glibc-version.tmp"
+mv -T -- "$work/glibc-version.tmp" "$work/glibc-version"
+
 root="$out/rootfs"
 [[ "$(realpath -m -- "$root")" == "$root" ]] || die "unsafe root filesystem path"
 runtime="$(mktemp -d "$work/rootfs-XXXXXXXX")"

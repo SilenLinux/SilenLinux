@@ -14,6 +14,7 @@ import ssl
 import subprocess
 import tempfile
 import time
+import tomllib
 from threading import Thread
 
 parser = argparse.ArgumentParser(description="Boot and test the normal Silen live ISO")
@@ -106,12 +107,17 @@ def test_repository(directory):
     context.load_cert_chain(directory / "cert.pem", directory / "tls-key.pem")
     server.socket = context.wrap_socket(server.socket, server_side=True)
     address = f"https://10.0.2.2:{server.server_port}"
-    hello_version, hello_release = args.hello_package.name.removeprefix("hello-").removesuffix("-x86_64.spk").rsplit("-", 1)
+    subprocess.run([out / "work/spk", "verify", args.hello_package], check=True)
+    hello = tomllib.loads(subprocess.check_output(
+        ["tar", "--zstd", "-xOf", args.hello_package, "metadata.toml"], text=True,
+    ))
+    if hello["name"] != "hello":
+        raise ValueError("The GNU Hello fixture needs a package named hello")
     probe = directory / "live-probe-1.0-1-x86_64.spk"
     files = {f"/{args.hello_package.name}": package_data, f"/{probe.name}": probe.read_bytes()}
     records = []
     for package, version, release, deps, filename in (
-        ("hello", hello_version, hello_release, "", args.hello_package.name),
+        ("hello", hello["version"], hello["release"], " ".join(hello.get("depends", [])), args.hello_package.name),
         ("live-probe", "1.0", "1", "hello", probe.name),
     ):
         digest = hashlib.sha256(files[f"/{filename}"]).hexdigest()
@@ -192,7 +198,8 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 b'test "$(cat /proc/1/comm)" = systemd && '
                 b'test "$(id -un)" = silen && test "$PWD" = /home/silen && '
                 b'test "$(findmnt -no FSTYPE /)" = overlay && '
-                b'touch ~/live-test && rm ~/live-test && sudo -n spk ls && '
+                b'touch ~/live-test && rm ~/live-test && '
+                b'sudo -n spk ls | grep -E "^glibc [0-9]" && ! sudo -n spk rm glibc && '
                 b'! command -v gcc && ! command -v g++ && ! command -v clang && '
                 b'vim --version >/dev/null && nano --version >/dev/null && '
                 b'tree --version && fastfetch --config /etc/xdg/fastfetch/config.jsonc && '
