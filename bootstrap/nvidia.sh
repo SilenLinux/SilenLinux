@@ -156,18 +156,26 @@ else
     stage=stage_driver
     arguments=("$installer" "$version" "$name")
 fi
-key="$( {
+inputs="$( {
     declare -f "$stage"
     printf '%s\n' "$digest" "$metadata"
     if [[ -n "$kernel_input" ]]; then printf '%s\n' "$kernel_input"; fi
     podman image inspect --format '{{.Id}}' "$image"
-    sha256sum < "$spk"
-} | sha256sum | cut -d' ' -f1)"
-if [[ -f "$stamp" && -f "$package" &&
-      "$(cat "$stamp")" == "$(printf '%s\n' "$key"; sha256sum < "$package")" ]] &&
-    "$spk" verify "$package"; then
-    printf 'Using %s\n' "$archive"
-    exit
+} )"
+key="$(printf '%s\n' "$inputs" | sha256sum | cut -d' ' -f1)"
+if [[ -f "$stamp" && ! -L "$stamp" && -f "$package" && ! -L "$package" ]]; then
+    mapfile -t record < "$stamp"
+    legacy_key="$( { printf '%s\n' "$inputs"; sha256sum < "$spk"; } | sha256sum | cut -d' ' -f1)"
+    if [[ "${record[0]:-}" == "$key" || "${record[0]:-}" == "$legacy_key" ]] &&
+        [[ "${record[1]:-}" == "$(sha256sum < "$package")" ]] && "$spk" verify "$package"; then
+        if [[ "${record[0]}" != "$key" ]]; then
+            updated_stamp="$(mktemp "$out/cache/$archive.XXXXXXXX")"
+            printf '%s\n' "$key" "${record[1]}" > "$updated_stamp"
+            mv -T -- "$updated_stamp" "$stamp"
+        fi
+        printf 'Using %s\n' "$archive"
+        exit
+    fi
 fi
 
 if [[ "$operation" == modules ]]; then
