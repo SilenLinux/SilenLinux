@@ -6,7 +6,6 @@ out="$project/out"
 work="$out/work/kernel"
 image="${SILEN_DEV_IMAGE:-localhost/silen-dev:trixie}"
 jobs="${JOBS:-$(nproc)}"
-package_release=3
 
 die() { printf 'silen-kbuild: %s\n' "$*" >&2; exit 1; }
 
@@ -44,8 +43,6 @@ print(max((v for v in versions if re.fullmatch(r"[1-9][0-9]*\.[0-9]+(\.[0-9]+)?"
 ')"
 fi
 [[ "$version" =~ ^[1-9][0-9]*\.[0-9]+(\.[0-9]+)?$ ]] || die "invalid stable version $version"
-package="linux-$version-$package_release-x86_64.spk"
-headers="linux-headers-$version-$package_release-x86_64.spk"
 compiler="$(podman run --rm --pull=never --network none --cap-drop=ALL \
     --security-opt no-new-privileges "$image" bash -ec '
         sha256sum "$(command -v gcc)" "$(gcc -print-prog-name=cc1)" \
@@ -53,9 +50,19 @@ compiler="$(podman run --rm --pull=never --network none --cap-drop=ALL \
         make --version
         pahole --version
     ')"
-recipe="$( { sha256sum < "$project/kernel/build.sh"; sha256sum < "$project/kernel/config"; printf '%s\n' "$compiler"; } |
+recipe="$( {
+    sed -n "/<<'BUILD'$/,/^BUILD$/p" "$project/kernel/build.sh"
+    sha256sum < "$project/kernel/config"
+    printf '%s\n' "$compiler"
+} |
     sha256sum | cut -d' ' -f1)"
-stamp="$work/linux-$version-$package_release.sha256"
+
+set_package_paths() {
+    package="linux-$version-$1-x86_64.spk"
+    headers="linux-headers-$version-$1-x86_64.spk"
+    stamp="$work/linux-$version-$1.sha256"
+}
+
 package_checksums() {
     (cd -- "$out/packages"; sha256sum "$package" "$headers")
 }
@@ -64,14 +71,33 @@ select_kernel() {
     mv -T -- "$work/selected.tmp" "$work/selected"
 }
 
-if [[ "${REBUILD:-0}" != 1 && -f "$stamp" && "$(head -n1 "$stamp")" == "$recipe" &&
-      -f "$out/packages/$package" && -f "$out/packages/$headers" &&
-      "$(tail -n +2 "$stamp")" == "$(package_checksums)" ]] &&
-    "$out/work/spk" verify "$out/packages/$package" && "$out/work/spk" verify "$out/packages/$headers"; then
+shopt -s nullglob
+last_release=0
+cached_release=0
+for path in "$out/packages/linux-$version-"*-x86_64.spk "$out/packages/linux-headers-$version-"*-x86_64.spk; do
+    candidate="${path##*-$version-}"
+    candidate="${candidate%-x86_64.spk}"
+    [[ "$candidate" =~ ^[1-9][0-9]{0,5}$ ]] || continue
+    if ((candidate > last_release)); then last_release="$candidate"; fi
+    if [[ "${REBUILD:-0}" == 1 || "${path##*/}" == linux-headers-* ]] || ((candidate <= cached_release)); then
+        continue
+    fi
+    set_package_paths "$candidate"
+    if [[ -f "$stamp" && ! -L "$stamp" && "$(head -n1 "$stamp")" == "$recipe" &&
+          ! -L "$path" && -f "$out/packages/$headers" && ! -L "$out/packages/$headers" &&
+          "$(tail -n +2 "$stamp")" == "$(package_checksums)" ]] &&
+        "$out/work/spk" verify "$path" && "$out/work/spk" verify "$out/packages/$headers"; then
+        cached_release="$candidate"
+    fi
+done
+if ((cached_release > 0)); then
+    package_release="$cached_release"
     select_kernel
-    printf 'Using verified Linux %s packages\n' "$version"
+    printf 'Using verified Linux %s release %s packages\n' "$version" "$package_release"
     exit
 fi
+package_release=$((last_release + 1))
+set_package_paths "$package_release"
 printf 'Building Linux %s\n' "$version"
 "$project/bootstrap/environment.sh" resources 8
 archive="linux-$version.tar"
@@ -112,13 +138,13 @@ rm -- "linux-$version.tar"
 cd "linux-$version"
 
 make KCONFIG_ALLCONFIG=/build/config allnoconfig
-for symbol in EFI EFI_STUB MTRR X86_PAT VT_CONSOLE BLK_DEV_DM BLK_DEV_NVME VFAT_FS USB_XHCI_PCI USB_STORAGE USB_HID FILE_LOCKING BLK_DEV_INITRD DEVTMPFS SERIAL_8250_CONSOLE VIRTIO_BLK VIRTIO_NET SCSI_VIRTIO SQUASHFS_ZSTD OVERLAY_FS EXT4_FS; do
+for symbol in EFI EFI_STUB MTRR X86_PAT VT_CONSOLE FRAMEBUFFER_CONSOLE BLK_DEV_DM BLK_DEV_NVME VFAT_FS USB_XHCI_PCI USB_STORAGE USB_HID FILE_LOCKING BLK_DEV_INITRD DEVTMPFS SERIAL_8250_CONSOLE VIRTIO_BLK VIRTIO_NET SCSI_VIRTIO SQUASHFS_ZSTD OVERLAY_FS EXT4_FS; do
     if ! grep -Fxq "CONFIG_$symbol=y" .config; then
         printf 'Missing required kernel config %s\n' "$symbol" >&2
         exit 1
     fi
 done
-for symbol in DRM_I915 DRM_XE DRM_AMDGPU DRM_NOUVEAU DRM_VIRTIO_GPU SND_HDA_INTEL SND_USB_AUDIO SND_VIRTIO; do
+for symbol in DRM_I915 DRM_XE DRM_AMDGPU DRM_NOUVEAU DRM_VIRTIO_GPU SND_HDA_INTEL SND_USB_AUDIO SND_VIRTIO FUSE_FS; do
     if ! grep -Fxq "CONFIG_$symbol=m" .config; then
         printf 'Missing required kernel module CONFIG_%s\n' "$symbol" >&2
         exit 1
