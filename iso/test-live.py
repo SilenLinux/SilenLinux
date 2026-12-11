@@ -2,6 +2,7 @@
 import argparse
 import base64
 from contextlib import ExitStack, nullcontext
+import fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
@@ -25,7 +26,10 @@ parser.add_argument("--signed-repo", action="store_true", help="Test a signed HT
 args = parser.parse_args()
 if args.signed_repo and not args.hello_package:
     parser.error("--signed-repo requires --hello-package")
-out = Path(__file__).resolve().parents[1] / "out"
+project = Path(__file__).resolve().parents[1]
+build_lock = os.open(project, os.O_RDONLY | os.O_DIRECTORY)
+fcntl.flock(build_lock, fcntl.LOCK_SH)
+out = project / "out"
 image = out / "iso" / "silen-linux-x86_64.iso"
 subprocess.run(
     ["sha256sum", "-c", image.name + ".sha256"], cwd=image.parent, check=True
@@ -143,6 +147,7 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
         subprocess.Popen(
             [
                 "qemu-system-x86_64", "-machine", "q35", "-m", "2048",
+                "-accel", "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg",
                 "-smp", "2", "-display", "none", "-serial", "stdio",
                 "-monitor", "none", "-drive",
                 f"if=pflash,format=raw,readonly=on,file={args.ovmf_code.resolve()}",
@@ -188,6 +193,7 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 b'test "$(id -un)" = silen && test "$PWD" = /home/silen && '
                 b'test "$(findmnt -no FSTYPE /)" = overlay && '
                 b'touch ~/live-test && rm ~/live-test && sudo -n spk ls && '
+                b'! command -v gcc && ! command -v g++ && ! command -v clang && '
                 b'vim --version >/dev/null && nano --version >/dev/null && '
                 b'tree --version && fastfetch --config /etc/xdg/fastfetch/config.jsonc && '
                 b'printf "SILEN_LIVE_%s\\n" OK'

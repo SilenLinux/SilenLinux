@@ -6,7 +6,7 @@ out="$project/out"
 work="$out/work/kernel"
 image="${SILEN_DEV_IMAGE:-localhost/silen-dev:trixie}"
 jobs="${JOBS:-$(nproc)}"
-package_release=2
+package_release=3
 
 die() { printf 'silen-kbuild: %s\n' "$*" >&2; exit 1; }
 
@@ -112,7 +112,7 @@ rm -- "linux-$version.tar"
 cd "linux-$version"
 
 make KCONFIG_ALLCONFIG=/build/config allnoconfig
-for symbol in EFI EFI_STUB VT_CONSOLE BLK_DEV_DM BLK_DEV_NVME VFAT_FS USB_XHCI_PCI USB_STORAGE USB_HID FILE_LOCKING BLK_DEV_INITRD DEVTMPFS SERIAL_8250_CONSOLE VIRTIO_BLK VIRTIO_NET SCSI_VIRTIO SQUASHFS_ZSTD OVERLAY_FS EXT4_FS; do
+for symbol in EFI EFI_STUB MTRR X86_PAT VT_CONSOLE BLK_DEV_DM BLK_DEV_NVME VFAT_FS USB_XHCI_PCI USB_STORAGE USB_HID FILE_LOCKING BLK_DEV_INITRD DEVTMPFS SERIAL_8250_CONSOLE VIRTIO_BLK VIRTIO_NET SCSI_VIRTIO SQUASHFS_ZSTD OVERLAY_FS EXT4_FS; do
     if ! grep -Fxq "CONFIG_$symbol=y" .config; then
         printf 'Missing required kernel config %s\n' "$symbol" >&2
         exit 1
