@@ -5,11 +5,13 @@ from contextlib import ExitStack, nullcontext
 import fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
 import os
 from pathlib import Path
 import selectors
 from shlex import quote
 import shutil
+import socket
 import ssl
 import subprocess
 import tempfile
@@ -22,34 +24,47 @@ parser.add_argument("ovmf_code", type=Path)
 parser.add_argument("ovmf_vars", type=Path)
 parser.add_argument("--usb", action="store_true", help="Boot the same ISO as a USB drive")
 parser.add_argument("--graphics", action="store_true", help="Attach virtual graphics and sound devices")
+parser.add_argument("--desktop", action="store_true", help="Log into COSMIC and capture the virtual display")
+parser.add_argument("--virgl", action="store_true", help="Use QEMU's GTK display with accelerated virtio graphics")
+parser.add_argument("--x11-probe", type=Path, help="Draw a window using a local Silen X11 test program")
+parser.add_argument("--profile", choices=("standard", "nvidia", "nvidia-legacy"), default="standard")
+parser.add_argument("--memory", type=int, default=2048, help="Guest memory in MiB")
 parser.add_argument("--hello-package", type=Path, help="Local GNU Hello SPK archive")
 parser.add_argument("--signed-repo", action="store_true", help="Test a signed HTTPS repository and dependency install")
 args = parser.parse_args()
 if args.signed_repo and not args.hello_package:
     parser.error("--signed-repo requires --hello-package")
+if args.memory < 1024:
+    parser.error("--memory must be at least 1024 MiB")
+if args.x11_probe and not args.desktop:
+    parser.error("--x11-probe requires --desktop")
+if args.virgl and not args.desktop:
+    parser.error("--virgl requires --desktop")
 project = Path(__file__).resolve().parents[1]
 build_lock = os.open(project, os.O_RDONLY | os.O_DIRECTORY)
 fcntl.flock(build_lock, fcntl.LOCK_SH)
 out = project / "out"
-image = out / "iso" / "silen-linux-x86_64.iso"
+variant = "" if args.profile == "standard" else f"-{args.profile}"
+image = out / "iso" / f"silen-linux{variant}-x86_64.iso"
 subprocess.run(
     ["sha256sum", "-c", image.name + ".sha256"], cwd=image.parent, check=True
 )
 
 boot_media = ["-cdrom", str(image), "-boot", "d"]
-log_name = "live-serial.log"
+log_name = f"live{variant}-serial.log"
 if args.usb:
     boot_media = [
         "-drive", f"if=none,id=live,format=raw,readonly=on,file={image}",
         "-device", "qemu-xhci",
         "-device", "usb-storage,drive=live,bootindex=1",
     ]
-    log_name = "live-usb-serial.log"
+    log_name = f"live{variant}-usb-serial.log"
 
 graphics = []
-if args.graphics:
+if args.graphics or args.desktop:
+    gpu = "virtio-vga-gl" if args.virgl else "virtio-vga"
     graphics = [
-        "-vga", "none", "-device", "virtio-vga",
+        "-vga", "none", "-device", gpu,
         "-audiodev", "none,id=audio", "-device", "intel-hda",
         "-device", "hda-duplex,audiodev=audio",
     ]
@@ -57,13 +72,14 @@ if args.graphics:
 
 class PackageDownload(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path != "/hello.spk":
+        data = download_files.get(self.path)
+        if data is None:
             self.send_error(404)
             return
         self.send_response(200)
-        self.send_header("Content-Length", str(len(package_data)))
+        self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(package_data)
+        self.wfile.write(data)
 
 
 def test_repository(directory):
@@ -135,30 +151,39 @@ def test_repository(directory):
 
 
 download = nullcontext()
+download_files = {}
 if args.hello_package:
     package_data = args.hello_package.read_bytes()
     if not args.signed_repo:
-        download = HTTPServer(("127.0.0.1", 0), PackageDownload)
-        Thread(target=download.handle_request, daemon=True).start()
+        download_files["/hello.spk"] = package_data
+if args.x11_probe:
+    download_files["/x11-probe"] = args.x11_probe.read_bytes()
+if download_files:
+    download = HTTPServer(("127.0.0.1", 0), PackageDownload)
+    Thread(target=download.serve_forever, daemon=True).start()
 
 with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work") as tmp, ExitStack() as fixtures:
+    if download_files:
+        fixtures.callback(download.shutdown)
     if args.signed_repo:
         repo_dir = fixtures.enter_context(tempfile.TemporaryDirectory(prefix="repo-", dir=tmp))
         server, cert, config = test_repository(repo_dir)
         fixtures.enter_context(server)
         fixtures.callback(server.shutdown)
     vars_file = shutil.copyfile(args.ovmf_vars, Path(tmp) / "vars.fd")
+    monitor_path = Path(tmp) / "qmp"
+    monitor_args = ["-qmp", f"unix:{monitor_path},server=on,wait=off"] if args.desktop else []
     with (
         (out / "logs" / log_name).open("wb") as log,
         subprocess.Popen(
             [
-                "qemu-system-x86_64", "-machine", "q35", "-m", "2048",
+                "qemu-system-x86_64", "-machine", "q35", "-m", str(args.memory),
                 "-accel", "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg",
-                "-smp", "2", "-display", "none", "-serial", "stdio",
+                "-smp", "2", "-display", "gtk,gl=on" if args.virgl else "none", "-serial", "stdio",
                 "-monitor", "none", "-drive",
                 f"if=pflash,format=raw,readonly=on,file={args.ovmf_code.resolve()}",
                 "-drive", f"if=pflash,format=raw,file={vars_file}",
-                *boot_media, *graphics, "-nic",
+                *boot_media, *graphics, *monitor_args, "-nic",
                 "user,model=virtio-net-pci",
             ],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -191,6 +216,154 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             expect(b"Password:")
             send(b"silen")
             expect(b"$ ")
+
+        def desktop():
+            def receive():
+                while True:
+                    line = stream.readline()
+                    if not line:
+                        raise RuntimeError("The QEMU monitor closed the connection.")
+                    message = json.loads(line)
+                    if "event" not in message:
+                        return message
+
+            def monitor(command, **arguments):
+                request = {"execute": command, "arguments": arguments}
+                stream.write(json.dumps(request).encode() + b"\n")
+                reply = receive()
+                if "return" not in reply:
+                    raise RuntimeError(f"QEMU monitor command {command} failed with {reply}")
+
+            def keys(sequence):
+                for key in sequence:
+                    monitor("human-monitor-command", **{"command-line": f"sendkey {key}"})
+                    time.sleep(0.35)
+
+            def screenshot(label):
+                image_path = out / "logs" / f"live{variant}-{label}.ppm"
+                try:
+                    monitor("screendump", filename=str(image_path))
+                except RuntimeError as error:
+                    if not args.virgl:
+                        raise
+                    print(f"QEMU could not save the GTK display at {label}. {error}")
+                    return
+                if image_path.stat().st_size < 4096:
+                    raise RuntimeError(f"The QEMU screenshot is incomplete. See {image_path}.")
+
+            def failure_screenshot(label):
+                try:
+                    screenshot(label)
+                except RuntimeError as error:
+                    print(error)
+
+            with socket.socket(socket.AF_UNIX) as connection:
+                connection.settimeout(15)
+                connection.connect(str(monitor_path))
+                with connection.makefile("rwb", buffering=0) as stream:
+                    receive()
+                    monitor("qmp_capabilities")
+                    keys(("ctrl-alt-f1",))
+                    screenshot("tty1")
+                    keys("silen")
+                    keys(("ret",))
+                    time.sleep(2)
+                    keys("silen")
+                    keys(("ret",))
+                    send(
+                        b'for attempt in {1..90}; do '
+                        b'for display in "$XDG_RUNTIME_DIR"/wayland-*; do '
+                        b'if pgrep -u 1000 -x cosmic-comp >/dev/null && '
+                        b'pgrep -u 1000 -x cosmic-panel >/dev/null && '
+                        b'test -S "$display" && '
+                        b'systemctl --user show-environment | grep -q "^WAYLAND_DISPLAY=" && '
+                        b'test -S "$XDG_RUNTIME_DIR/pulse/native" && '
+                        b'wpctl inspect @DEFAULT_AUDIO_SINK@ 2>/dev/null | grep -Fq \'media.class = "Audio/Sink"\'; '
+                        b'then printf "SILEN_DESKTOP_%s\\n" OK; break 2; fi; done; '
+                        b'sleep 1; done'
+                    )
+                    try:
+                        expect(b"SILEN_DESKTOP_OK", timeout=110)
+                    except RuntimeError:
+                        send(
+                            b'sudo -n journalctl -b --no-pager _COMM=cosmic-session -n 60; '
+                            b'sudo -n journalctl -b --no-pager -t cosmic-comp -n 120; '
+                            b'sudo -n journalctl -b --no-pager -t wireplumber | grep -Ei "alsa|card[0-9]" | tail -n 60; '
+                            b'sudo -n journalctl -b -k --no-pager | grep -E "cosmic|Xwayland|segfault" | tail -n 20; '
+                            b'systemctl --user show-environment | grep -E "^(DISPLAY|WAYLAND_DISPLAY|XDG_SESSION_TYPE)="; '
+                            b'pgrep -a -u 1000 "cosmic|Xwayland"; '
+                            b'ls -l "$XDG_RUNTIME_DIR"/wayland-* /tmp/.X11-unix; '
+                            b'printf "SILEN_JOURNAL_%s\\n" END'
+                        )
+                        expect(b"SILEN_JOURNAL_END", timeout=30)
+                        failure_screenshot("desktop-failure")
+                        raise
+                    send(
+                        b'wpctl status; loginctl seat-status seat0; '
+                        b'id; pgrep -a Xwayland; ls -la /tmp/.X11-unix /dev/dri /dev/snd; '
+                        b'systemctl --user show-environment | grep -E "^(DISPLAY|WAYLAND_DISPLAY|XDG_SESSION_TYPE)="; '
+                        b'sudo -n journalctl -b --no-pager -t cosmic-comp -n 120; '
+                        b'sudo -n journalctl -b --no-pager -t wireplumber | grep -Ei "alsa|card[0-9]" | tail -n 60; '
+                        b'printf "SILEN_GRAPHICS_JOURNAL_%s\\n" END'
+                    )
+                    expect(b"SILEN_GRAPHICS_JOURNAL_END", timeout=30)
+                    send(
+                        b'export WAYLAND_DISPLAY="$(systemctl --user show-environment | sed -n s/^WAYLAND_DISPLAY=//p)"; '
+                        b'/usr/bin/cosmic-term --no-daemon -w "$HOME" -e /usr/bin/bash -c '
+                        b'\'echo Silen COSMIC Terminal; touch /tmp/silen-pty-ready; exec /usr/bin/bash -i\' '
+                        b'>/tmp/silen-terminal.log 2>&1 &'
+                    )
+                    send(
+                        b'for attempt in {1..45}; do '
+                        b'if test -f /tmp/silen-pty-ready; then '
+                        b'printf "SILEN_TERMINAL_%s\\n" STARTED; break; fi; sleep 1; done; '
+                        b'tail -n 40 /tmp/silen-terminal.log'
+                    )
+                    expect(b"SILEN_TERMINAL_STARTED", timeout=55)
+                    time.sleep(8)
+                    keys((*"touch", "spc", *"silen", "minus", *"terminal", "ret"))
+                    send(
+                        b'for attempt in {1..20}; do '
+                        b'if test -f /home/silen/silen-terminal; then '
+                        b'printf "SILEN_TERMINAL_%s\\n" OK; break; fi; sleep 1; done'
+                    )
+                    try:
+                        expect(b"SILEN_TERMINAL_OK", timeout=30)
+                    except RuntimeError:
+                        failure_screenshot("terminal-failure")
+                        raise
+                    screenshot("terminal")
+                    if args.x11_probe:
+                        url = f"http://10.0.2.2:{download.server_port}/x11-probe"
+                        send(
+                            f"curl -fsS --retry 3 {url} -o /tmp/x11-probe && "
+                            "chmod 755 /tmp/x11-probe && "
+                            "export DISPLAY=\"$(systemctl --user show-environment | sed -n 's/^DISPLAY=//p')\" && "
+                            "if [ -z \"$DISPLAY\" ]; then for socket in /tmp/.X11-unix/X*; do "
+                            "if [ -S \"$socket\" ]; then export DISPLAY=:\"${socket##*X}\"; break; fi; done; fi; "
+                            "/tmp/x11-probe >/tmp/silen-x11.log 2>&1 &".encode()
+                        )
+                        send(
+                            b'for attempt in {1..30}; do '
+                            b'if grep -F "XWayland window mapped" /tmp/silen-x11.log; then '
+                            b'printf "SILEN_X11_%s\\n" OK; break; fi; sleep 1; done; '
+                            b'cat /tmp/silen-x11.log'
+                        )
+                        try:
+                            expect(b"SILEN_X11_OK", timeout=40)
+                        except RuntimeError:
+                            failure_screenshot("x11-failure")
+                            raise
+                    time.sleep(3)
+                    screenshot("desktop")
+                    send(
+                        b'busctl --user call com.system76.CosmicSession /com/system76/CosmicSession '
+                        b'com.system76.CosmicSession Exit && '
+                        b'for attempt in {1..35}; do '
+                        b'if ! pgrep -u 1000 -x cosmic-comp >/dev/null; then '
+                        b'printf "SILEN_LOGOUT_%s\\n" OK; break; fi; sleep 1; done'
+                    )
+                    expect(b"SILEN_LOGOUT_OK", timeout=50)
 
         try:
             login()
@@ -233,7 +406,7 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 b'rm live-test && printf "SILEN_TOOLS_%s\\n" OK'
             )
             expect(b"SILEN_TOOLS_OK")
-            if args.graphics:
+            if args.graphics or args.desktop:
                 send(
                     b'grep -q "^virtio_gpu " /proc/modules && '
                     b'ls /dev/dri/card* && ls /dev/snd/controlC* && ls /dev/snd/pcmC*D*p && '
@@ -242,6 +415,28 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                     b'printf "SILEN_DEVICES_%s\\n" OK'
                 )
                 expect(b"SILEN_DEVICES_OK", timeout=60)
+            if args.profile == "standard":
+                send(
+                    b'test ! -e /usr/share/glvnd/egl_vendor.d/10_nvidia.json && '
+                    b'test ! -e /usr/lib/modprobe.d/silen-nvidia.conf && '
+                    b'printf "SILEN_PROFILE_%s\\n" OK'
+                )
+            else:
+                series = "610" if args.profile == "nvidia" else "580"
+                send(
+                    (
+                        'driver="$(modinfo -F version nvidia_drm)" && '
+                        f'[[ "$driver" == {series}.* ]] && '
+                        'test "$(modinfo -F vermagic nvidia_drm | cut -d\' \' -f1)" = "$(uname -r)" && '
+                        'test "$(readlink /usr/lib/libEGL_nvidia.so.0)" = "libEGL_nvidia.so.$driver" && '
+                        'grep -Fx "blacklist nouveau" /usr/lib/modprobe.d/silen-nvidia.conf && '
+                        'test -s /usr/share/glvnd/egl_vendor.d/10_nvidia.json && '
+                        'modprobe --show-depends nvidia_drm | grep -F /updates/nvidia/nvidia-modeset.ko && '
+                        'printf "NVIDIA %s modules and userspace on Linux %s\\n" "$driver" "$(uname -r)" && '
+                        'printf "SILEN_PROFILE_%s\\n" OK'
+                    ).encode()
+                )
+            expect(b"SILEN_PROFILE_OK", timeout=30)
             send(
                 b'nm-online --quiet --timeout=30 && systemctl is-active NetworkManager && '
                 b'! systemctl is-active --quiet systemd-networkd && '
@@ -298,6 +493,8 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                     )
                     send(command.encode())
                     expect(b"SILEN_PACKAGE_OK")
+            if args.desktop:
+                desktop()
             send(b"sudo -n reboot")
             login()
             send(b"sudo -n poweroff")
@@ -310,8 +507,14 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 guest.kill()
 
 print("The live ISO passed the UEFI, login, D-Bus, logind, virtual terminal, overlay, tools, SPK, NetworkManager, DNS, reboot and poweroff checks.")
-if args.graphics:
+if args.graphics or args.desktop:
     print("The live ISO also detected the virtual DRM and HDA devices with matching kernel modules.")
+if args.desktop:
+    print("COSMIC started its panel and Wayland session. A virtual ALSA playback device was available through PipeWire.")
+    print("The COSMIC terminal accepted a command typed through the virtual keyboard.")
+    print("COSMIC logged out through its session service.")
+if args.x11_probe:
+    print("The XWayland test program mapped a window inside COSMIC.")
 if args.signed_repo:
     print("The live ISO also passed the signed HTTPS repository, DHCP, dependency installation and removal checks.")
 elif args.hello_package:

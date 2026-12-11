@@ -16,11 +16,18 @@ make iso
 The build saves the ISO and its SHA-256 checksum under `out/iso/`.
 Later builds reuse compiled components.
 
+With the desktop packages available, `make iso` uses Mesa and open
+graphics drivers. `make nvidia-iso` adds NVIDIA 610.
+`make nvidia-iso-legacy` adds NVIDIA 580 for supported older cards.
+See the [build guide](docs/build.md) for the current desktop build status
+and NVIDIA compatibility links.
+
 Log in to the live console as `silen` with password `silen`. The root
-account is locked. Wired DHCP uses NetworkManager. Run `sudo nmtui` to
+account is locked. Desktop images start COSMIC after signing in on tty1.
+Use Ctrl+Alt+F2 for a regular console. Wired DHCP uses NetworkManager.
+Run `sudo nmtui` to
 choose a Wi-Fi network or `sudo nmcli --ask device wifi connect "NETWORK_NAME"`.
-Wi-Fi on real hardware still needs testing. COSMIC, the NVIDIA profiles
-and Secure Boot signing are in development.
+Physical GPU and Wi-Fi tests are pending, along with Secure Boot signing.
 
 Use `sudo spk ls` to list registered packages and `sudo spk get ./NAME.spk`
 to install a local archive. Live changes are temporary. See the

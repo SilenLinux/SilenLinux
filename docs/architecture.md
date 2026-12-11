@@ -12,6 +12,7 @@ The toolchain and the live userspace are built from upstream sources.
 The rootless development container provides build tools. Its distro
 libraries stay in that container.
 
-The desktop will use COSMIC on Wayland, with Mesa, XWayland, PipeWire and
-WirePlumber. The planned graphics profiles share the base and differ in
-their driver selection. The graphical installer is a separate milestone.
+The COSMIC images use Wayland, Mesa, XWayland, PipeWire and WirePlumber.
+They share the same base. The NVIDIA profiles add matching driver
+packages and their own Dracut inputs. The graphical installer is a
+separate milestone.

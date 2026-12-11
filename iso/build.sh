@@ -9,7 +9,13 @@ image="${SILEN_DEV_IMAGE:-localhost/silen-dev:trixie}"
 jobs="${JOBS:-$(nproc)}"
 die() { printf 'iso: %s\n' "$*" >&2; exit 1; }
 
-[[ "${1:-standard}" == standard ]] || die "graphics packages for $1 are pending"
+profile="${1:-standard}"
+case "$profile" in
+    standard) name=silen-linux-x86_64.iso ;;
+    nvidia) name=silen-linux-nvidia-x86_64.iso ;;
+    nvidia-legacy) name=silen-linux-nvidia-legacy-x86_64.iso ;;
+    *) die "unknown live profile $profile" ;;
+esac
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer"
 [[ "$(realpath -m -- "$root")" == "$root" ]] || die "unsafe root filesystem path"
 [[ -f "$root/usr/lib/systemd/systemd" && -x "$root/usr/bin/bash" ]] ||
@@ -33,13 +39,35 @@ graphics_firmware="$("$project/bootstrap/firmware.sh" graphics filename)"
 for package in "$wifi_firmware" "$graphics_firmware"; do
     [[ -f "$package" ]] || die "firmware package $package is missing"
 done
-for dir in "$work" "$work/sources" "$out/logs" "$out/iso"; do
+for dir in "$work" "$work/sources" "$out/cache" "$out/logs" "$out/packages" "$out/iso"; do
     [[ "$(realpath -m -- "$dir")" == "$dir" ]] || die "unsafe directory $dir"
     mkdir -p -- "$dir"
 done
 exec 9>"$work/lock"
 flock 9
 [[ "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || die "rootless Podman is required"
+desktop="$out/packages/desktop.list"
+desktop_packages=()
+if [[ -f "$desktop" ]]; then
+    [[ "$(realpath -m -- "$desktop")" == "$desktop" ]] || die "unsafe desktop package list path"
+    while IFS= read -r archive || [[ -n "$archive" ]]; do
+        [[ -z "$archive" ]] && continue
+        [[ "$archive" =~ ^[a-z0-9][a-z0-9+_.-]+-x86_64\.spk$ ]] || die "invalid desktop package entry $archive"
+        [[ -f "$out/packages/$archive" && ! -L "$out/packages/$archive" ]] ||
+            die "desktop package $archive is missing"
+        desktop_packages+=("$out/packages/$archive")
+    done < "$desktop"
+    (("${#desktop_packages[@]}")) || die "desktop package list is empty"
+fi
+nvidia_packages=()
+if [[ "$profile" != standard ]]; then
+    (("${#desktop_packages[@]}")) || die "build the shared COSMIC packages before the $profile image"
+    userspace="$("$project/bootstrap/nvidia.sh" "$profile" filename)"
+    module="$("$project/bootstrap/nvidia.sh" "$profile" modules-filename "$version" "$revision")"
+    "$project/bootstrap/nvidia.sh" "$profile"
+    "$project/bootstrap/nvidia.sh" "$profile" modules "$version" "$revision"
+    nvidia_packages+=("$module" "$userspace")
+fi
 log="$(mktemp "$out/logs/iso-XXXXXXXX.log")"
 printf 'ISO build log: %s\n' "$log"
 exec > >(tee -a "$log") 2>&1
@@ -83,7 +111,6 @@ cd /work
 rm -rf -- "$scratch"
 BUILD
 fi
-name=silen-linux-x86_64.iso
 stamp="$work/$name.inputs"
 hash_tree() {
     tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner "$@" -cf - . |
@@ -91,7 +118,8 @@ hash_tree() {
 }
 inputs="$( {
     hash_tree -C "$root"
-    sha256sum "$kernel" "$wifi_firmware" "$graphics_firmware" "$out/work/spk" "$project/iso/build.sh" "$project/config/fastfetch/"*
+    sha256sum "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}" "${nvidia_packages[@]}" \
+        "$out/work/spk" "$project/iso/build.sh" "$project/config/fastfetch/"*
     sha256sum "$out/work/bootstrap/glibc-version"
     hash_tree -C "$work/grub"
     podman image inspect --format '{{.Id}}' "$image"
@@ -137,7 +165,26 @@ for tool in halt poweroff reboot; do
     ln -sfn systemctl "$scratch/root/usr/bin/$tool"
 done
 
-glibc_archive="glibc-$glibc_version-1-x86_64.spk"
+pack_runtime() {
+    local name="$1" version="$2" payload="$3" metadata="$4"
+    local archive="$name-$version-1-x86_64.spk" key package stamp
+    package="$out/packages/$archive"
+    stamp="$out/cache/$archive.sha256"
+    key="$( { hash_tree -C "$payload"; sha256sum < "$metadata"; } | sha256sum | cut -d' ' -f1)"
+    if [[ -f "$package" && -f "$stamp" &&
+          "$(cat "$stamp")" == "$(printf '%s\n' "$key"; sha256sum < "$package")" ]] &&
+        "$out/work/spk" verify "$package"; then
+        printf 'Using %s\n' "$archive"
+    else
+        (cd -- "$scratch"; "$out/work/spk" pack "$metadata" "$payload")
+        "$out/work/spk" verify "$scratch/$archive"
+        { printf '%s\n' "$key"; sha256sum < "$scratch/$archive"; } > "$scratch/$archive.sha256"
+        mv -T -- "$scratch/$archive" "$package"
+        mv -T -- "$scratch/$archive.sha256" "$stamp"
+    fi
+    "$out/work/spk" --root "$scratch/root" get "$package"
+}
+
 glibc_source="$out/work/bootstrap/sources/glibc-$glibc_version.tar.xz"
 glibc_root="$scratch/glibc"
 for path in usr/lib/ld-linux-x86-64.so.2 usr/lib/lib{c,m}.so.6 \
@@ -161,29 +208,94 @@ description = "GNU C library runtime"
 license = "LGPL-2.1-or-later"
 upstream_url = "https://www.gnu.org/software/libc/"
 META
-glibc_stamp="$out/cache/$glibc_archive.sha256"
-glibc_package="$out/packages/$glibc_archive"
-glibc_key="$( { hash_tree -C "$glibc_root"; sha256sum < "$scratch/glibc.toml"; } | sha256sum | cut -d' ' -f1)"
-if [[ -f "$glibc_package" && -f "$glibc_stamp" &&
-      "$(cat "$glibc_stamp")" == "$(printf '%s\n' "$glibc_key"; sha256sum < "$glibc_package")" ]] &&
-    "$out/work/spk" verify "$glibc_package"; then
-    printf 'Using %s\n' "$glibc_archive"
-else
-    (cd -- "$scratch"; "$out/work/spk" pack glibc.toml glibc)
-    "$out/work/spk" verify "$scratch/$glibc_archive"
-    { printf '%s\n' "$glibc_key"; sha256sum < "$scratch/$glibc_archive"; } > "$scratch/glibc.sha256"
-    mv -T -- "$scratch/$glibc_archive" "$glibc_package"
-    mv -T -- "$scratch/glibc.sha256" "$glibc_stamp"
+pack_runtime glibc "$glibc_version" "$glibc_root" "$scratch/glibc.toml"
+
+if (("${#desktop_packages[@]}")); then
+    pack_base_library() {
+        local name="$1" version="$2" soname="$3" extension="$4" license="$5" license_file="$6" url="$7"
+        local payload="$scratch/$name" library="$scratch/root/usr/lib/$soname"
+        [[ -e "$library" ]] || die "base library $soname is missing"
+        install -d "$payload/usr/lib" "$payload/usr/share/licenses/$name"
+        mv -- "$library" "$library".* "$payload/usr/lib/"
+        tar -xOf "$out/work/bootstrap/sources/$name-$version.tar.$extension" "$name-$version/$license_file" \
+            > "$payload/usr/share/licenses/$name/$license_file"
+        cat > "$scratch/$name.toml" <<META
+name = "$name"
+version = "$version"
+release = 1
+architecture = "x86_64"
+description = "$name runtime library"
+license = "$license"
+upstream_url = "$url"
+depends = ["glibc"]
+META
+        pack_runtime "$name" "$version" "$payload" "$scratch/$name.toml"
+    }
+    pack_base_library zlib 1.3.1 libz.so.1 gz Zlib LICENSE https://zlib.net/
+    pack_base_library libffi 3.8.3 libffi.so.8 gz MIT LICENSE https://sourceware.org/libffi/
+    pack_base_library expat 2.11.0 libexpat.so.1 xz MIT COPYING https://libexpat.github.io/
 fi
-for package in "$glibc_package" "$kernel" "$wifi_firmware" "$graphics_firmware"; do
+for package in "$kernel" "$wifi_firmware" "$graphics_firmware" \
+        "${desktop_packages[@]}" "${nvidia_packages[@]}"; do
     "$out/work/spk" --root "$scratch/root" get "$package"
 done
+if (("${#desktop_packages[@]}")); then
+    for program in start-cosmic cosmic-session cosmic-comp cosmic-settings-daemon cosmic-panel \
+        cosmic-notifications cosmic-bg cosmic-launcher cosmic-term Xwayland pipewire wpctl; do
+        [[ -x "$scratch/root/usr/bin/$program" ]] || die "desktop packages are missing $program"
+    done
+    install -d "$scratch/root/etc/sysusers.d"
+    printf 'm silen audio\n' > "$scratch/root/etc/sysusers.d/silen-audio.conf"
+    install -d "$scratch/root/etc/profile.d"
+    if [[ ! -e "$scratch/root/etc/profile" ]]; then
+        cat > "$scratch/root/etc/profile" <<'PROFILE'
+for profile in /etc/profile.d/*.sh; do
+    [ ! -r "$profile" ] || . "$profile"
+done
+unset profile
+PROFILE
+    fi
+    cat > "$scratch/root/etc/profile.d/silen-cosmic.sh" <<'SESSION'
+if [ "${USER:-}" = silen ] && [ -z "${WAYLAND_DISPLAY:-}" ] &&
+   [ -t 0 ] && [ "$(tty)" = /dev/tty1 ]; then
+    export XDG_SESSION_TYPE=wayland
+    exec /usr/bin/start-cosmic --in-login-shell
+fi
+SESSION
+fi
 images=("$scratch/root/boot"/vmlinuz-*)
 (("${#images[@]}" == 1)) || die "expected one installed kernel image"
 install -m644 "${images[0]}" "$scratch/cd/boot/vmlinuz"
 release="${images[0]##*/vmlinuz-}"
 [[ -d "$scratch/root/usr/lib/modules/$release" ]] || die "modules for $release are missing"
 dracut_args=(--force --no-hostonly --no-hostonly-cmdline --no-early-microcode --gzip --add dmsquash-live)
+if (("${#nvidia_packages[@]}")); then
+    install -d "$scratch/root/usr/lib/udev/rules.d"
+    printf '%s\n' 'ACTION=="add", SUBSYSTEM=="module", KERNEL=="nvidia", RUN{builtin}+="kmod load nvidia_drm"' \
+        > "$scratch/root/usr/lib/udev/rules.d/61-silen-nvidia-drm.rules"
+    nvidia_initramfs_files='/usr/lib/modprobe.d/silen-nvidia.conf /usr/lib/udev/rules.d/61-silen-nvidia-drm.rules'
+    if [[ "$profile" == nvidia-legacy ]]; then
+        printf 'options nvidia-drm modeset=1\n' > "$scratch/root/usr/lib/modprobe.d/silen-nvidia-drm.conf"
+        nvidia_initramfs_files+=' /usr/lib/modprobe.d/silen-nvidia-drm.conf'
+    fi
+    for module in nvidia nvidia-modeset nvidia-drm nvidia-uvm; do
+        [[ -f "$scratch/root/usr/lib/modules/$release/updates/nvidia/$module.ko" ]] ||
+            die "NVIDIA package is missing $module for $release"
+    done
+    podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
+        -v "$scratch/root/usr/lib/modules:/usr/lib/modules:rw,z" --rootfs "$scratch/root:O" \
+        /usr/bin/bash -s -- "$release" <<'DEPMOD'
+set -euo pipefail
+for module in nvidia nvidia-modeset nvidia-drm nvidia-uvm; do
+    [[ "$(modinfo -F vermagic "/usr/lib/modules/$1/updates/nvidia/$module.ko")" == "$1 "* ]] ||
+        { printf 'Wrong kernel release for %s\n' "$module" >&2; exit 1; }
+done
+depmod "$1"
+DEPMOD
+    dracut_args+=(--omit-drivers nouveau --add-drivers 'nvidia nvidia-modeset nvidia-drm nvidia-uvm'
+        --install "$nvidia_initramfs_files")
+    kernel_args+=' rd.driver.blacklist=nouveau'
+fi
 initramfs_key="$( {
     hash_tree --exclude=./etc/xdg/fastfetch --exclude=./usr/share/silen \
         --exclude=./var/lib/spk --exclude=./usr/bin/spk -C "$scratch/root"
@@ -222,7 +334,7 @@ GRUB
 
 podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
     --userns=keep-id --user "$(id -u):$(id -g)" -v "$work:/work:Z" -w "/work/${scratch##*/}" \
-    "$image" bash -s -- "$jobs" <<'BUILD'
+    "$image" bash -s -- "$jobs" "$name" <<'BUILD'
 set -euo pipefail
 mkdir -p cd/LiveOS
 mksquashfs root cd/LiveOS/squashfs.img -noappend -all-root -no-xattrs -comp zstd -processors "$1"
@@ -233,7 +345,7 @@ truncate -s 16M cd/efi.img
 mformat -i cd/efi.img ::
 mmd -i cd/efi.img ::/efi ::/efi/boot
 mcopy -i cd/efi.img cd/efi/boot/bootx64.efi ::/efi/boot/bootx64.efi
-name=silen-linux-x86_64.iso
+name="$2"
 xorriso -as mkisofs -V SILEN_LIVE -e efi.img -no-emul-boot -append_partition 2 0xef cd/efi.img -o "$name" cd
 sha256sum "$name" > "$name.sha256"
 BUILD

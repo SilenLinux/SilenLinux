@@ -1,25 +1,25 @@
 .DEFAULT_GOAL := help
 
 .PHONY: iso nvidia-iso nvidia-iso-legacy kernel bootstrap spk packages clean distclean help
-.PHONY: _iso _kernel _kernel-selected _bootstrap _spk _packages _env _clean _distclean
+.PHONY: _iso _nvidia-iso _nvidia-iso-legacy _kernel _kernel-selected _bootstrap _spk _packages _env _clean _distclean
 
 export JOBS VERSION REBUILD STAGE
 SILEN_DEV_IMAGE ?= localhost/silen-dev:trixie
 export SILEN_DEV_IMAGE
 export SILEN_DEFAULT_DEV_IMAGE := localhost/silen-dev:trixie
 
-iso kernel bootstrap spk packages clean distclean:
+iso nvidia-iso nvidia-iso-legacy kernel bootstrap spk packages clean distclean:
 	+@flock . $(MAKE) --no-print-directory _$@
 
-nvidia-iso nvidia-iso-legacy:
-	@printf '%s\n' "The $@ profile requires NVIDIA and COSMIC packages that are still pending." >&2
-	@exit 1
+_iso: profile = standard
+_nvidia-iso: profile = nvidia
+_nvidia-iso-legacy: profile = nvidia-legacy
 
-_iso: _kernel-selected
+_iso _nvidia-iso _nvidia-iso-legacy: _kernel-selected
 	./bootstrap/firmware.sh wifi
 	./bootstrap/firmware.sh graphics
 	./bootstrap/environment.sh run ./bootstrap/bootstrap.sh
-	./bootstrap/environment.sh run ./iso/build.sh
+	./bootstrap/environment.sh run ./iso/build.sh $(profile)
 
 _kernel-selected: _spk
 	./bootstrap/environment.sh run ./kernel/build.sh selected
@@ -50,8 +50,8 @@ _clean _distclean:
 help:
 	@printf '%s\n' \
 	  'make iso                Build the standard live ISO' \
-	  'make nvidia-iso         Build the live ISO with NVIDIA 610 (pending)' \
-	  'make nvidia-iso-legacy  Build the live ISO with NVIDIA 580 (pending)' \
+	  'make nvidia-iso         Build the live ISO with NVIDIA 610' \
+	  'make nvidia-iso-legacy  Build the live ISO with NVIDIA 580' \
 	  'make kernel             Build the latest stable kernel, or set VERSION' \
 	  'make bootstrap          Build the independent toolchain and base' \
 	  'make spk                Build SPK from the pinned submodule' \
