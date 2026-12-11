@@ -108,12 +108,14 @@ if [[ ! -f "$sysroot/usr/lib/pkgconfig/libnewt.pc" ]]; then
         make instroot="$sysroot" install
     )
 fi
-if [[ ! -x "$sysroot/usr/bin/wpa_supplicant" ]]; then
+if [[ ! -x "$sysroot/usr/bin/wpa_supplicant" || ! -f "$sysroot/.wpa-supplicant-dbus" ]]; then
     tar -xf /work/sources/wpa_supplicant-2.12.2.tar.gz
     (
         cd wpa_supplicant-2.12.2/wpa_supplicant
         cp defconfig .config
-        printf 'CONFIG_TLS=openssl\n' >> .config
+        sed -i -E '/^CONFIG_(TLS|DRIVER_NL80211|LIBNL32|CTRL_IFACE_DBUS_NEW|CTRL_IFACE_DBUS_INTRO)=/d' .config
+        printf '%s\n' CONFIG_TLS=openssl CONFIG_DRIVER_NL80211=y CONFIG_LIBNL32=y \
+            CONFIG_CTRL_IFACE_DBUS_NEW=y CONFIG_CTRL_IFACE_DBUS_INTRO=y >> .config
         export EXTRA_CFLAGS="$(pkg-config --cflags dbus-1 libnl-3.0)"
         make -j"$jobs"
         install -Dm755 wpa_supplicant "$sysroot/usr/bin/wpa_supplicant"
@@ -123,6 +125,7 @@ if [[ ! -x "$sysroot/usr/bin/wpa_supplicant" ]]; then
             > "$sysroot/usr/share/dbus-1/system-services/fi.w1.wpa_supplicant1.service"
         sed 's|@BINDIR@|/usr/bin|g' systemd/wpa_supplicant.service.in > "$sysroot/usr/lib/systemd/system/wpa_supplicant.service"
     )
+    touch "$sysroot/.wpa-supplicant-dbus"
 fi
 tar -xf /work/sources/wireless-regdb-2026.09.03.tar.xz
 for file in regulatory.db regulatory.db.p7s; do

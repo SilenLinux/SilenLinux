@@ -6,10 +6,12 @@ out="$project/out"
 sources="$out/work/bootstrap/sources"
 version=20261124
 profile="${1:-wifi}"
+revision=1
 case "$profile" in
     wifi)
         description="Firmware for supported network adapters"
-        prefixes=(intel/iwlwifi/ iwlwifi- mediatek/WIFI rtw89/rtw8852b ath11k/ cypress/cyfmac brcm/brcmfmac rtl_nic/rtl815)
+        revision=2
+        prefixes=(intel/iwlwifi/ iwlwifi- mediatek/WIFI mediatek/mt76 rtlwifi/ rtw88/ rtw89/ ath11k/ ath9k_htc/ htc_ cypress/cyfmac brcm/brcmfmac rtl_nic/rtl815)
         ;;
     graphics)
         description="Firmware for supported graphics devices"
@@ -21,7 +23,7 @@ case "$profile" in
         ;;
 esac
 name="linux-firmware-$profile"
-file="$name-$version-1-x86_64.spk"
+file="$name-$version-$revision-x86_64.spk"
 if [[ "${2:-}" == filename ]]; then
     printf '%s\n' "$out/packages/$file"
     exit
@@ -73,7 +75,7 @@ BUILD
 cat > "$scratch/metadata.toml" <<META
 name = "$name"
 version = "$version"
-release = 1
+release = $revision
 architecture = "x86_64"
 description = "$description"
 license = "LicenseRef-Linux-Firmware"

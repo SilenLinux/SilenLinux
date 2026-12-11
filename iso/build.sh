@@ -135,7 +135,7 @@ shopt -s nullglob
 scratch="$(mktemp -d "$work/live-XXXXXXXX")"
 trap 'printf "ISO build files: %s\n" "$scratch"' ERR
 install -d "$scratch/root" "$scratch/cd/boot" "$scratch/cd/efi/boot"
-kernel_args='root=live:LABEL=SILEN_LIVE rd.live.image rd.live.overlay.overlayfs=1'
+kernel_args='root=live:LABEL=SILEN_LIVE rd.live.image rd.live.overlay.overlayfs=1 vt.default_utf8=1'
 cp -a -- "$root/." "$scratch/root/"
 for dir in boot root usr/bin usr/share/silen etc/xdg/fastfetch etc/systemd/system/getty.target.wants; do
     [[ "$(realpath -m -- "$scratch/root/$dir")" == "$scratch/root/$dir" ]] ||
@@ -209,6 +209,11 @@ license = "LGPL-2.1-or-later"
 upstream_url = "https://www.gnu.org/software/libc/"
 META
 pack_runtime glibc "$glibc_version" "$glibc_root" "$scratch/glibc.toml"
+install -d "$scratch/root/usr/lib/locale"
+podman run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
+    -v "$scratch/root/usr/lib/locale:/usr/lib/locale:rw,z" --rootfs "$scratch/root:O" \
+    /usr/bin/bash -ec 'localedef --no-archive -i C -f UTF-8 /usr/lib/locale/C.utf8; test -s /usr/lib/locale/C.utf8/LC_CTYPE; test "$(LC_ALL=C.UTF-8 locale charmap)" = UTF-8'
+printf '%s\n' 'LANG=C.UTF-8' > "$scratch/root/etc/locale.conf"
 
 if (("${#desktop_packages[@]}")); then
     pack_base_library() {
@@ -274,10 +279,37 @@ if (("${#nvidia_packages[@]}")); then
     printf '%s\n' 'ACTION=="add", SUBSYSTEM=="module", KERNEL=="nvidia", RUN{builtin}+="kmod load nvidia_drm"' \
         > "$scratch/root/usr/lib/udev/rules.d/61-silen-nvidia-drm.rules"
     nvidia_initramfs_files='/usr/lib/modprobe.d/silen-nvidia.conf /usr/lib/udev/rules.d/61-silen-nvidia-drm.rules'
-    if [[ "$profile" == nvidia-legacy ]]; then
-        printf 'options nvidia-drm modeset=1\n' > "$scratch/root/usr/lib/modprobe.d/silen-nvidia-drm.conf"
-        nvidia_initramfs_files+=' /usr/lib/modprobe.d/silen-nvidia-drm.conf'
-    fi
+    printf 'options nvidia-drm modeset=1 fbdev=1\n' > "$scratch/root/usr/lib/modprobe.d/silen-nvidia-drm.conf"
+    nvidia_initramfs_files+=' /usr/lib/modprobe.d/silen-nvidia-drm.conf'
+    install -d "$scratch/root/usr/libexec" "$scratch/root/usr/lib/systemd/system"
+    cat > "$scratch/root/usr/libexec/silen-nvidia-devices" <<'DEVICES'
+#!/usr/bin/bash
+set -euo pipefail
+shopt -s nullglob
+gpus=(/proc/driver/nvidia/gpus/*/information)
+((${#gpus[@]})) || exit 0
+for info in "${gpus[@]}"; do
+    minor="$(awk '/^Device Minor:/ {print $NF}' "$info")"
+    [[ "$minor" =~ ^[0-9]+$ ]] || continue
+    /usr/bin/nvidia-modprobe -c "$minor"
+done
+/usr/bin/nvidia-modprobe -m
+DEVICES
+    chmod 755 "$scratch/root/usr/libexec/silen-nvidia-devices"
+    cat > "$scratch/root/usr/lib/systemd/system/silen-nvidia-devices.service" <<'UNIT'
+[Unit]
+Description=Prepare NVIDIA device nodes
+After=systemd-modules-load.service systemd-udev-trigger.service
+Before=getty@tty1.service
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/silen-nvidia-devices
+[Install]
+WantedBy=multi-user.target
+UNIT
+    install -d "$scratch/root/etc/systemd/system/multi-user.target.wants"
+    ln -sfn ../../../../usr/lib/systemd/system/silen-nvidia-devices.service \
+        "$scratch/root/etc/systemd/system/multi-user.target.wants/silen-nvidia-devices.service"
     for module in nvidia nvidia-modeset nvidia-drm nvidia-uvm; do
         [[ -f "$scratch/root/usr/lib/modules/$release/updates/nvidia/$module.ko" ]] ||
             die "NVIDIA package is missing $module for $release"
@@ -292,9 +324,9 @@ for module in nvidia nvidia-modeset nvidia-drm nvidia-uvm; do
 done
 depmod "$1"
 DEPMOD
-    dracut_args+=(--omit-drivers nouveau --add-drivers 'nvidia nvidia-modeset nvidia-drm nvidia-uvm'
+    dracut_args+=(--omit-drivers nouveau --force-drivers 'nvidia nvidia-modeset nvidia-drm' --add-drivers nvidia-uvm
         --install "$nvidia_initramfs_files")
-    kernel_args+=' rd.driver.blacklist=nouveau'
+    kernel_args+=' rd.driver.blacklist=nouveau modprobe.blacklist=nouveau nvidia_drm.modeset=1 nvidia_drm.fbdev=1'
 fi
 initramfs_key="$( {
     hash_tree --exclude=./etc/xdg/fastfetch --exclude=./usr/share/silen \

@@ -381,6 +381,7 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             expect(b"SILEN_LIVE_OK")
             send(
                 b'systemctl is-active dbus.service systemd-logind.service && '
+                b'test "$(locale charmap)" = UTF-8 && '
                 b'test -n "$XDG_SESSION_ID" && test "$XDG_RUNTIME_DIR" = /run/user/1000 && '
                 b'test "$(loginctl show-session "$XDG_SESSION_ID" -p Name --value)" = silen && '
                 b'busctl --user --no-pager list && '
@@ -431,6 +432,9 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         'test "$(readlink /usr/lib/libEGL_nvidia.so.0)" = "libEGL_nvidia.so.$driver" && '
                         'grep -Fx "blacklist nouveau" /usr/lib/modprobe.d/silen-nvidia.conf && '
                         'test -s /usr/share/glvnd/egl_vendor.d/10_nvidia.json && '
+                        'test -x /usr/bin/nvidia-modprobe && '
+                        'test -x /usr/libexec/silen-nvidia-devices && '
+                        'grep -Fx "options nvidia-drm modeset=1 fbdev=1" /usr/lib/modprobe.d/silen-nvidia-drm.conf && '
                         'modprobe --show-depends nvidia_drm | grep -F /updates/nvidia/nvidia-modeset.ko && '
                         'printf "NVIDIA %s modules and userspace on Linux %s\\n" "$driver" "$(uname -r)" && '
                         'printf "SILEN_PROFILE_%s\\n" OK'
@@ -440,6 +444,8 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             send(
                 b'nm-online --quiet --timeout=30 && systemctl is-active NetworkManager && '
                 b'! systemctl is-active --quiet systemd-networkd && '
+                b'modinfo cfg80211 >/dev/null && modinfo mac80211 >/dev/null && '
+                b'modinfo rtl8xxxu >/dev/null && modinfo rtw88_8822bu >/dev/null && '
                 b'nmcli device status && nmcli device wifi list && '
                 b'sudo -n systemctl start wpa_supplicant.service && '
                 b'busctl --system --no-pager list | grep -F fi.w1.wpa_supplicant1 && '

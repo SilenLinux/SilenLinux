@@ -26,7 +26,7 @@ case "${1:-}" in
 esac
 operation="${2:-userspace}"
 package_version="$version"
-package_release=1
+package_release=2
 depends='["glibc", "libdrm", "libglvnd", "libx11", "libxcb", "libxext", "mesa", "vulkan-loader", "wayland"]'
 description="NVIDIA $version graphics libraries and firmware"
 license=LicenseRef-NVIDIA-Driver
@@ -100,6 +100,7 @@ stage_driver() {
     install -m644 firmware/*.bin "$root/usr/lib/firmware/nvidia/$version/"
     install -Dm644 LICENSE "$root/usr/share/licenses/$name/LICENSE"
     install -Dm755 nvidia-smi "$root/usr/bin/nvidia-smi"
+    install -Dm755 nvidia-modprobe "$root/usr/bin/nvidia-modprobe"
     install -d "$root/usr/lib/modprobe.d"
     printf 'blacklist nouveau\n' > "$root/usr/lib/modprobe.d/silen-nvidia.conf"
 }
