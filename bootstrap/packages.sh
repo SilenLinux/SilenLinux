@@ -47,8 +47,9 @@ build_spk() {
 }
 
 build_packages() {
-    local image="${SPK_BUILD_IMAGE:-}" revision repo scratch name stamp key archive
-    local -a record archives
+    local image="${SPK_BUILD_IMAGE:-}" revision repo scratch recipe directory name stamp key archive
+    local -a record archives recipes
+    local -A names=()
     [[ "$image" =~ ^ghcr\.io/silenlinux/build@sha256:[0-9a-f]{64}$ ]] ||
         die "set SPK_BUILD_IMAGE to a verified Silen build image digest"
     read -r revision < "$project/config/packages-revision"
@@ -58,14 +59,26 @@ build_packages() {
     if ! git --git-dir="$repo" cat-file -e "$revision^{commit}" 2>/dev/null; then
         git --git-dir="$repo" fetch --no-tags --depth=1 https://github.com/SilenLinux/packages.git "$revision"
     fi
+    mapfile -t recipes < <(git --git-dir="$repo" ls-tree -r --name-only "$revision" |
+        awk '/^(core|extra|desktop)\/[^/]+\/SPKBUILD$/')
+    ((${#recipes[@]} > 0)) || die "no recipes found at $revision"
+    for recipe in "${recipes[@]}"; do
+        directory="${recipe%/SPKBUILD}"
+        name="${directory##*/}"
+        [[ "$name" =~ ^[a-z0-9][a-z0-9+_.-]*$ ]] || die "invalid package directory $directory"
+        [[ -z "${names[$name]:-}" ]] || die "duplicate package $name"
+        names[$name]=1
+    done
     install -d "$out/cache/package-stamps"
     scratch="$(mktemp -d "$out/work/package-recipes-XXXXXXXX")"
     mkdir "$scratch/tmp"
     trap 'printf "Package build files: %s\n" "$scratch" >&2' ERR
     shopt -s nullglob
-    for name in hello fastfetch vim nano tree; do
+    for recipe in "${recipes[@]}"; do
+        directory="${recipe%/SPKBUILD}"
+        name="${directory##*/}"
         stamp="$out/cache/package-stamps/$name"
-        key="$( { git --git-dir="$repo" rev-parse "$revision:extra/$name"; printf '%s\n' "$image"; sha256sum < "$out/work/spk"; } |
+        key="$( { git --git-dir="$repo" rev-parse "$revision:$directory"; printf '%s\n' "$image"; sha256sum < "$out/work/spk"; } |
             sha256sum | cut -d' ' -f1)"
         if [[ -f "$stamp" ]]; then
             mapfile -t record < "$stamp"
@@ -77,9 +90,9 @@ build_packages() {
                 continue
             fi
         fi
-        git --git-dir="$repo" archive "$revision" "extra/$name" | tar -xf - -C "$scratch"
-        (cd -- "$scratch/extra/$name"; TMPDIR="$scratch/tmp" "$out/work/spk" build)
-        archives=("$scratch/extra/$name/"*.spk)
+        git --git-dir="$repo" archive "$revision" "$directory" | tar -xf - -C "$scratch"
+        (cd -- "$scratch/$directory"; TMPDIR="$scratch/tmp" "$out/work/spk" build)
+        archives=("$scratch/$directory/"*.spk)
         ((${#archives[@]} == 1)) || die "expected one archive for $name in $scratch"
         archive="${archives[0]##*/}"
         [[ "$archive" == "$name"-*-x86_64.spk ]] || die "unexpected archive $archive"

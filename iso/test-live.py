@@ -19,6 +19,7 @@ parser = argparse.ArgumentParser(description="Boot and test the normal Silen liv
 parser.add_argument("ovmf_code", type=Path)
 parser.add_argument("ovmf_vars", type=Path)
 parser.add_argument("--usb", action="store_true", help="Boot the same ISO as a USB drive")
+parser.add_argument("--graphics", action="store_true", help="Attach virtual graphics and sound devices")
 parser.add_argument("--hello-package", type=Path, help="Local GNU Hello SPK archive")
 parser.add_argument("--signed-repo", action="store_true", help="Test a signed HTTPS repository and dependency install")
 args = parser.parse_args()
@@ -39,6 +40,14 @@ if args.usb:
         "-device", "usb-storage,drive=live,bootindex=1",
     ]
     log_name = "live-usb-serial.log"
+
+graphics = []
+if args.graphics:
+    graphics = [
+        "-vga", "none", "-device", "virtio-vga",
+        "-audiodev", "none,id=audio", "-device", "intel-hda",
+        "-device", "hda-duplex,audiodev=audio",
+    ]
 
 
 class PackageDownload(BaseHTTPRequestHandler):
@@ -138,7 +147,7 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 "-monitor", "none", "-drive",
                 f"if=pflash,format=raw,readonly=on,file={args.ovmf_code.resolve()}",
                 "-drive", f"if=pflash,format=raw,file={vars_file}",
-                *boot_media, "-nic",
+                *boot_media, *graphics, "-nic",
                 "user,model=virtio-net-pci",
             ],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -211,6 +220,15 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 b'rm live-test && printf "SILEN_TOOLS_%s\\n" OK'
             )
             expect(b"SILEN_TOOLS_OK")
+            if args.graphics:
+                send(
+                    b'grep -q "^virtio_gpu " /proc/modules && '
+                    b'ls /dev/dri/card* && ls /dev/snd/controlC* && ls /dev/snd/pcmC*D*p && '
+                    b'test "$(modinfo -F vermagic virtio_gpu | cut -d\' \' -f1)" = "$(uname -r)" && '
+                    b'sudo -n spk ls | grep -F linux-firmware-graphics && '
+                    b'printf "SILEN_DEVICES_%s\\n" OK'
+                )
+                expect(b"SILEN_DEVICES_OK", timeout=60)
             send(
                 b'nm-online --quiet --timeout=30 && systemctl is-active NetworkManager && '
                 b'! systemctl is-active --quiet systemd-networkd && '
@@ -247,8 +265,9 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         f"echo {base64.b64encode(cert).decode()} | base64 -d > /tmp/repo-cert.pem && "
                         f"echo {base64.b64encode(config).decode()} | base64 -d > /tmp/repository.toml && "
                         "sudo -n install -m644 /tmp/repository.toml /etc/spk/repository.toml && "
+                        "SSL_CERT_FILE=/tmp/repo-cert.pem spk sync && "
+                        "spk ls -a && spk search hello && spk info hello && "
                         "sudo -n env SSL_CERT_FILE=/tmp/repo-cert.pem spk sync && "
-                        "sudo -n spk ls -a && sudo -n spk search hello && sudo -n spk info hello && "
                         "sudo -n env SSL_CERT_FILE=/tmp/repo-cert.pem spk get live-probe && "
                         "hello && live-probe && sudo -n spk ls && "
                         "! sudo -n spk rm hello && sudo -n spk rm live-probe && sudo -n spk rm hello && "
@@ -278,6 +297,8 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 guest.kill()
 
 print("The live ISO passed the UEFI, login, D-Bus, logind, virtual terminal, overlay, tools, SPK, NetworkManager, DNS, reboot and poweroff checks.")
+if args.graphics:
+    print("The live ISO also detected the virtual DRM and HDA devices with matching kernel modules.")
 if args.signed_repo:
     print("The live ISO also passed the signed HTTPS repository, DHCP, dependency installation and removal checks.")
 elif args.hello_package:

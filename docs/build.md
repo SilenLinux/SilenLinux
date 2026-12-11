@@ -19,8 +19,9 @@ make help
 `make kernel` checks kernel.org for the latest stable version. `make iso`
 reuses the selected version unless you set `VERSION`. Kernel and header
 packages go in `out/packages/`. The builder verifies the upstream signature
-and the cached packages. Both the ISO and the Dracut initramfs have their own
-cache checks.
+and the cached packages. A new kernel package revision keeps the previous
+archives available. The kernel release, module directory and headers all use
+the same revision. The ISO and Dracut initramfs have their own cache checks.
 
 `make clean` removes temporary build files and obsolete images. It keeps
 the current ISO, source downloads, toolchain, binary packages and logs.
@@ -50,3 +51,7 @@ to check DHCP, HTTPS and the live package install and removal. Add
 `--signed-repo` with OpenSSL available to test a temporary signed
 repository and dependency installation. Boot logs are saved under
 `out/logs/`.
+
+Use `--graphics` to attach virtual DRM and HDA devices and check that
+the running kernel detects them. Real GPU and audio hardware need
+separate testing.

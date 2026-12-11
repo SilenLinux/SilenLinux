@@ -6,6 +6,7 @@ out="$project/out"
 work="$out/work/kernel"
 image="${SILEN_DEV_IMAGE:-localhost/silen-dev:trixie}"
 jobs="${JOBS:-$(nproc)}"
+package_release=2
 
 die() { printf 'silen-kbuild: %s\n' "$*" >&2; exit 1; }
 
@@ -29,7 +30,7 @@ download() {
 
 version="${VERSION:-}"
 if [[ -z "$version" && "$mode" == selected && -f "$work/selected" ]]; then
-    read -r version < "$work/selected"
+    read -r version _ < "$work/selected"
     [[ -n "$version" ]] || die "empty kernel selection"
 fi
 if [[ -z "$version" ]]; then
@@ -43,8 +44,8 @@ print(max((v for v in versions if re.fullmatch(r"[1-9][0-9]*\.[0-9]+(\.[0-9]+)?"
 ')"
 fi
 [[ "$version" =~ ^[1-9][0-9]*\.[0-9]+(\.[0-9]+)?$ ]] || die "invalid stable version $version"
-package="linux-$version-1-x86_64.spk"
-headers="linux-headers-$version-1-x86_64.spk"
+package="linux-$version-$package_release-x86_64.spk"
+headers="linux-headers-$version-$package_release-x86_64.spk"
 compiler="$(podman run --rm --pull=never --network none --cap-drop=ALL \
     --security-opt no-new-privileges "$image" bash -ec '
         sha256sum "$(command -v gcc)" "$(gcc -print-prog-name=cc1)" \
@@ -54,12 +55,12 @@ compiler="$(podman run --rm --pull=never --network none --cap-drop=ALL \
     ')"
 recipe="$( { sha256sum < "$project/kernel/build.sh"; sha256sum < "$project/kernel/config"; printf '%s\n' "$compiler"; } |
     sha256sum | cut -d' ' -f1)"
-stamp="$work/linux-$version.sha256"
+stamp="$work/linux-$version-$package_release.sha256"
 package_checksums() {
     (cd -- "$out/packages"; sha256sum "$package" "$headers")
 }
 select_kernel() {
-    printf '%s\n' "$version" > "$work/selected.tmp"
+    printf '%s %s\n' "$version" "$package_release" > "$work/selected.tmp"
     mv -T -- "$work/selected.tmp" "$work/selected"
 }
 
@@ -101,10 +102,11 @@ cp -- "$project/kernel/config" "$build/config"
 [[ "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || die "rootless Podman is required"
 podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
     --userns=keep-id --user "$(id -u):$(id -g)" -v "$build:/build:Z" -w /build \
-    "$image" bash -s -- "$version" "$jobs" <<'BUILD'
+    "$image" bash -s -- "$version" "$jobs" "$package_release" <<'BUILD'
 set -euo pipefail
 version="$1"
 jobs="$2"
+package_release="$3"
 tar -xf "linux-$version.tar"
 rm -- "linux-$version.tar"
 cd "linux-$version"
@@ -116,6 +118,14 @@ for symbol in EFI EFI_STUB VT_CONSOLE BLK_DEV_DM BLK_DEV_NVME VFAT_FS USB_XHCI_P
         exit 1
     fi
 done
+for symbol in DRM_I915 DRM_XE DRM_AMDGPU DRM_NOUVEAU DRM_VIRTIO_GPU SND_HDA_INTEL SND_USB_AUDIO SND_VIRTIO; do
+    if ! grep -Fxq "CONFIG_$symbol=m" .config; then
+        printf 'Missing required kernel module CONFIG_%s\n' "$symbol" >&2
+        exit 1
+    fi
+done
+scripts/config --set-str LOCALVERSION "-silen.$package_release"
+make olddefconfig
 make -j"$jobs" bzImage modules
 release="$(make -s kernelrelease)"
 install -Dm644 arch/x86/boot/bzImage "/build/linux/root/boot/vmlinuz-$release"
@@ -149,7 +159,7 @@ for name in linux linux-headers; do
     cat > metadata.toml <<META
 name = "$name"
 version = "$version"
-release = 1
+release = $package_release
 architecture = "x86_64"
 description = "$name for Silen Linux"
 license = "GPL-2.0-only"
@@ -161,10 +171,10 @@ BUILD
 
 for name in linux linux-headers; do
     (cd -- "$build"; "$out/work/spk" pack "$name/metadata.toml" "$name/root")
-    "$out/work/spk" verify "$build/$name-$version-1-x86_64.spk"
+    "$out/work/spk" verify "$build/$name-$version-$package_release-x86_64.spk"
 done
 for name in linux linux-headers; do
-    mv -T -- "$build/$name-$version-1-x86_64.spk" "$out/packages/$name-$version-1-x86_64.spk"
+    mv -T -- "$build/$name-$version-$package_release-x86_64.spk" "$out/packages/$name-$version-$package_release-x86_64.spk"
 done
 {
     printf '%s\n' "$recipe"

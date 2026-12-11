@@ -16,7 +16,8 @@ nvidia-iso nvidia-iso-legacy:
 	@exit 1
 
 _iso: _kernel-selected
-	./bootstrap/firmware.sh
+	./bootstrap/firmware.sh wifi
+	./bootstrap/firmware.sh graphics
 	./bootstrap/environment.sh run ./bootstrap/bootstrap.sh
 	./bootstrap/environment.sh run ./iso/build.sh
 

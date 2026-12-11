@@ -145,9 +145,11 @@ printf 'Cross GCC available in %s/tools\n' "$work"
 [[ "$stage" != cross-gcc ]] || exit 0
 
 if [[ ! -f "$work/sysroot/.glibc-source" ]]; then
-    read -r version < "$out/work/kernel/selected"
-    [[ "$version" =~ ^[1-9][0-9]*\.[0-9]+(\.[0-9]+)?$ ]] || die "invalid kernel version"
-    header_archive="$out/packages/linux-headers-$version-1-x86_64.spk"
+    read -r version revision < "$out/work/kernel/selected"
+    revision="${revision:-1}"
+    [[ "$version" =~ ^[1-9][0-9]*\.[0-9]+(\.[0-9]+)?$ && "$revision" =~ ^[1-9][0-9]*$ ]] ||
+        die "invalid kernel package selection"
+    header_archive="$out/packages/linux-headers-$version-$revision-x86_64.spk"
     "$out/work/spk" verify "$header_archive" || die "invalid kernel header package"
     install -d "$work/sysroot/usr/include" "$work/sysroot/usr/lib" "$work/sysroot/etc"
     tar --zstd -xf "$header_archive" --no-same-owner --no-same-permissions \

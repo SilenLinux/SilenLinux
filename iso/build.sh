@@ -20,12 +20,17 @@ grep -Eq '^ID=(silen|"silen")$' "$root/usr/lib/os-release" && ! grep -q '^ID_LIK
 [[ -x "$root/usr/bin/dracut" ]] ||
     die "the independent root does not contain Dracut and its runtime dependencies"
 [[ -f "$out/work/kernel/selected" ]] || die "no kernel selected by the build controller"
-read -r version < "$out/work/kernel/selected"
-[[ "$version" =~ ^[1-9][0-9]*\.[0-9]+(\.[0-9]+)?$ ]] || die "invalid kernel version"
-kernel="$out/packages/linux-$version-1-x86_64.spk"
+read -r version revision < "$out/work/kernel/selected"
+revision="${revision:-1}"
+[[ "$version" =~ ^[1-9][0-9]*\.[0-9]+(\.[0-9]+)?$ && "$revision" =~ ^[1-9][0-9]*$ ]] ||
+    die "invalid kernel package selection"
+kernel="$out/packages/linux-$version-$revision-x86_64.spk"
 [[ -f "$kernel" ]] || die "kernel package $kernel is missing"
-firmware="$("$project/bootstrap/firmware.sh" filename)"
-[[ -f "$firmware" ]] || die "firmware package $firmware is missing"
+wifi_firmware="$("$project/bootstrap/firmware.sh" wifi filename)"
+graphics_firmware="$("$project/bootstrap/firmware.sh" graphics filename)"
+for package in "$wifi_firmware" "$graphics_firmware"; do
+    [[ -f "$package" ]] || die "firmware package $package is missing"
+done
 for dir in "$work" "$work/sources" "$out/logs" "$out/iso"; do
     [[ "$(realpath -m -- "$dir")" == "$dir" ]] || die "unsafe directory $dir"
     mkdir -p -- "$dir"
@@ -84,7 +89,7 @@ hash_tree() {
 }
 inputs="$( {
     hash_tree -C "$root"
-    sha256sum "$kernel" "$firmware" "$out/work/spk" "$project/iso/build.sh" "$project/config/fastfetch/"*
+    sha256sum "$kernel" "$wifi_firmware" "$graphics_firmware" "$out/work/spk" "$project/iso/build.sh" "$project/config/fastfetch/"*
     hash_tree -C "$work/grub"
     podman image inspect --format '{{.Id}}' "$image"
 } | sha256sum | cut -d' ' -f1)"
@@ -128,8 +133,9 @@ chmod 4755 "$scratch/root/usr/bin/sudo"
 for tool in halt poweroff reboot; do
     ln -sfn systemctl "$scratch/root/usr/bin/$tool"
 done
-"$out/work/spk" --root "$scratch/root" get "$kernel"
-"$out/work/spk" --root "$scratch/root" get "$firmware"
+for package in "$kernel" "$wifi_firmware" "$graphics_firmware"; do
+    "$out/work/spk" --root "$scratch/root" get "$package"
+done
 images=("$scratch/root/boot"/vmlinuz-*)
 (("${#images[@]}" == 1)) || die "expected one installed kernel image"
 install -m644 "${images[0]}" "$scratch/cd/boot/vmlinuz"
