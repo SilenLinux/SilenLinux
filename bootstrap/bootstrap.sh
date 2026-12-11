@@ -10,8 +10,11 @@ stage="${1:-all}"
 
 die() { printf 'bootstrap: %s\n' "$*" >&2; exit 1; }
 
-(($# <= 1)) || die "usage: bootstrap.sh [cross-binutils | cross-gcc | cross-glibc | cross-userland | cross-systemd]"
-[[ "$stage" == all || "$stage" == cross-binutils || "$stage" == cross-gcc || "$stage" == cross-glibc || "$stage" == cross-userland || "$stage" == cross-systemd ]] || die "unknown stage $stage"
+(($# <= 1)) || die "usage: bootstrap.sh [cross-binutils | cross-gcc | cross-glibc | cross-userland | cross-systemd | cross-cxx]"
+case "$stage" in
+    all|cross-binutils|cross-gcc|cross-glibc|cross-userland|cross-systemd|cross-cxx) ;;
+    *) die "unknown stage $stage" ;;
+esac
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer"
 for dir in "$work" "$work/sources" "$out/logs"; do
     [[ "$(realpath -m -- "$dir")" == "$dir" ]] || die "unsafe directory $dir"
@@ -229,6 +232,10 @@ fi
 
 printf 'Cross glibc sysroot available in %s/sysroot\n' "$work"
 [[ "$stage" != cross-glibc ]] || exit 0
+if [[ "$stage" == cross-cxx ]]; then
+    . "$project/bootstrap/cxx.sh"
+    exit
+fi
 
 fetch https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz \
     0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba sha256sum

@@ -27,6 +27,10 @@ the same revision. The ISO and Dracut initramfs have their own cache checks.
 the current ISO, source downloads, toolchain, binary packages and logs.
 `make distclean` removes all of `out/`, including the reusable artifacts.
 
+Run `make bootstrap STAGE=cross-cxx` to build the cross C++ compiler
+and its target libraries. This toolchain is cached separately in
+`out/work/bootstrap/cxx-tools/`.
+
 The development image uses the pinned base in `config/Containerfile`. Its
 tools compile the independent Silen sysroot. A future independent package
 build image will use Silen libraries and tools. Use `make packages` with
