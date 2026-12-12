@@ -36,7 +36,10 @@ eligible() {
         for holder in "/sys/class/block/${node##*/}/holders/"*; do
             [[ ! -e $holder ]] || return 1
         done
-        if awk -v node="$node" '$1 == node {seen=1} END {exit !seen}' /proc/swaps; then return 1; fi
+        if [[ -e /proc/swaps ]]; then
+            [[ -r /proc/swaps ]] || return 1
+            if awk -v node="$node" '$1 == node {seen=1} END {exit !seen}' /proc/swaps; then return 1; fi
+        fi
         found=1
     done <<< "$rows"
     ((found))
@@ -115,7 +118,8 @@ grep -Eq '^ID=(silen|"silen")$' "$src/usr/lib/os-release" || die 'Unexpected sys
 [[ -d $src/var/lib/spk && -s $src/etc/spk/root ]] || die 'Missing installed SPK database'
 [[ -u $src/usr/bin/sudo && $(stat -c '%u:%a' "$src/usr/bin/sudo") == 0:4755 ]] || die 'Trusted sudo is missing'
 for file in bash start-cosmic cosmic-comp firefox spk sudo visudo useradd userdel usermod groupadd chpasswd dracut; do
-    [[ -x $src/usr/bin/$file ]] || die "System filesystem is missing $file"
+    mode=$(stat -Lc %a "$src/usr/bin/$file") || die "System filesystem is missing $file"
+    [[ -f $src/usr/bin/$file ]] && (( (8#$mode & 0111) != 0 )) || die "System filesystem cannot run $file"
 done
 if awk -F: -v user="$user" '$1==user && $1!="silen" {found=1} END{exit !found}' "$src/etc/passwd"; then
     die 'The username is reserved by the system'
@@ -168,6 +172,7 @@ printf '127.0.0.1 localhost\n127.0.1.1 %s\n::1 localhost ip6-localhost ip6-loopb
 printf 'UUID=%s / ext4 defaults 0 1\nUUID=%s /boot/efi vfat umask=0077 0 2\n' "$root_uuid" "$esp_uuid" > "$root/etc/fstab"
 printf 'LANG=C.UTF-8\n' > "$root/etc/locale.conf"
 printf 'KEYMAP=%s\n' "$layout" > "$root/etc/vconsole.conf"
+chmod 0644 "$root"/etc/{hostname,hosts,fstab,locale.conf,vconsole.conf}
 ln -sfn "/usr/share/zoneinfo/$zone" "$root/etc/localtime"
 : > "$root/etc/machine-id"
 rm -f "$root"/{var/lib/dbus/machine-id,var/lib/systemd/random-seed}
@@ -192,13 +197,21 @@ printf '%s:%s\n' "$user" "$password" | chroot "$root" chpasswd -c SHA512
 unset password
 printf '%s\n' 'root ALL=(ALL:ALL) ALL' '%silen-admin ALL=(ALL:ALL) ALL' > "$root/etc/sudoers"
 chmod 0440 "$root/etc/sudoers"
+cat > "$root/etc/pam.d/sudo" <<'PAM'
+auth required pam_unix.so
+account required pam_unix.so
+session required pam_unix.so
+PAM
+ln -sfn sudo "$root/etc/pam.d/sudo-i"
+printf '%s\n' 'password required pam_unix.so sha512 shadow' > "$root/etc/pam.d/passwd"
+chmod 0644 "$root/etc/pam.d/sudo" "$root/etc/pam.d/passwd"
 chroot "$root" visudo -c
 [[ $(stat -c '%u:%a' "$root/usr/bin/sudo") == 0:4755 ]] || die 'Installed sudo permissions are incorrect'
 sed -i "s/<policy user=\"silen\">/<policy user=\"$user\">/" "$root/usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf"
 
 stage 'Configuring authenticated COSMIC startup'
 session="$root/etc/profile.d/silen-cosmic.sh"
-[[ -s $session ]] || die 'Missing COSMIC session setup'
+grep -Fq '$USER == silen' "$session" || die 'Unexpected COSMIC session setup'
 sed -i "s/\$USER == silen/\$USER == $user/" "$session"
 
 stage 'Checking SPK and Firefox'
