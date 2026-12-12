@@ -637,7 +637,10 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                           'ps -t tty1 -o comm= | grep -Fx bash && '
                           '! pgrep -u 1000 -x cosmic-comp; then exit 0; fi; sleep 1; done; exit 1)',
                           "RECOVERY_SHELL", 35)
+                    keys((*"touch", "spc", *"silen", "minus", *"recovery", "ret"))
+                    check("test -f /home/silen/silen-recovery", "RECOVERY_INPUT")
                     screenshot("recovery-shell")
+                    time.sleep(2)
 
 
         try:
