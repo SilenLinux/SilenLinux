@@ -204,6 +204,7 @@ BUILD
 . "$project/bootstrap/terminal.sh"
 . "$project/bootstrap/network.sh"
 . "$project/bootstrap/network-manager.sh"
+. "$project/bootstrap/hardware.sh"
 
 glibc_version="${glibc#glibc-}"
 printf '%s\n' "${glibc_version%.tar.xz}" > "$work/glibc-version.tmp"
@@ -223,6 +224,11 @@ for dir in bin lib libexec share; do
 done
 cp -a -- "$work/sysroot/usr/sbin/." "$runtime/root/usr/bin/"
 cp -a -- "$work/sysroot/etc/." "$runtime/root/etc/"
+install -d "$runtime/db/usr/lib/udev/hwdb.d"
+tar -xf "$work/sources/v262.2" --strip-components=2 -C "$runtime/db/usr/lib/udev/hwdb.d" \
+    systemd-262.2/hwdb.d/20-{usb,pci}-{vendor-model,classes}.hwdb
+systemd-hwdb --root="$runtime/db" --usr --strict update
+install -m644 "$runtime/db/usr/lib/udev/hwdb.bin" "$runtime/root/usr/lib/udev/"
 install -m755 "$out/work/spk" "$runtime/root/usr/bin/spk"
 install -m644 "$project/config/os-release" "$runtime/root/usr/lib/os-release"
 ln -sfn ../usr/lib/os-release "$runtime/root/etc/os-release"
@@ -252,6 +258,9 @@ cat > "$runtime/root/etc/NetworkManager/NetworkManager.conf" <<'NETWORK'
 [main]
 dhcp=internal
 dns=systemd-resolved
+
+[device]
+wifi.backend=wpa_supplicant
 NETWORK
 cat > "$runtime/root/etc/systemd/system-preset/10-silen.preset" <<'PRESET'
 enable NetworkManager.service

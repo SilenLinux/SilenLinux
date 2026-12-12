@@ -124,8 +124,9 @@ inputs="$( {
     hash_tree -C "$work/grub"
     podman image inspect --format '{{.Id}}' "$image"
 } | sha256sum | cut -d' ' -f1)"
-if [[ -f "$stamp" && "$(cat "$stamp")" == "$inputs" && -f "$out/iso/$name" &&
-      -f "$out/iso/$name.sha256" &&
+if [[ -f "$stamp" && "$(head -n1 "$stamp")" == "$inputs" && -f "$out/iso/$name" &&
+      -f "$out/iso/$name.sha256" && ! -L "$out/iso/$name" && ! -L "$out/iso/$name.sha256" &&
+      "$(tail -n +2 "$stamp")" == "$(cat "$out/iso/$name.sha256")" &&
       "$(cat "$out/iso/$name.sha256")" == "$(cd -- "$out/iso"; sha256sum "$name")" ]]; then
     printf 'Using %s/iso/%s\n' "$out" "$name"
     exit
@@ -209,11 +210,25 @@ license = "LGPL-2.1-or-later"
 upstream_url = "https://www.gnu.org/software/libc/"
 META
 pack_runtime glibc "$glibc_version" "$glibc_root" "$scratch/glibc.toml"
-install -d "$scratch/root/usr/lib/locale"
-podman run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
-    -v "$scratch/root/usr/lib/locale:/usr/lib/locale:rw,z" --rootfs "$scratch/root:O" \
-    /usr/bin/bash -ec 'localedef --no-archive -i C -f UTF-8 /usr/lib/locale/C.utf8; test -s /usr/lib/locale/C.utf8/LC_CTYPE; test "$(LC_ALL=C.UTF-8 locale charmap)" = UTF-8'
+locale_dir="$scratch/root/usr/lib/locale"
+install -d "$locale_dir"
+locale_key="$(sha256sum < "$out/packages/glibc-$glibc_version-1-x86_64.spk" | cut -d' ' -f1)"
+locale_cache="$out/cache/C.utf8-$locale_key.tar"
+if [[ -f "$locale_cache" && -f "$locale_cache.sha256" &&
+      "$(cat "$locale_cache.sha256")" == "$(sha256sum < "$locale_cache")" ]]; then
+    tar -xf "$locale_cache" -C "$locale_dir"
+else
+    podman run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
+        -v "$locale_dir:/usr/lib/locale:rw,z" --rootfs "$scratch/root:O" \
+        /usr/bin/localedef --no-archive -i C -f UTF-8 /usr/lib/locale/C.utf8
+    tar -cf "$scratch/locale.tar" -C "$locale_dir" C.utf8
+    sha256sum < "$scratch/locale.tar" > "$scratch/locale.sha256"
+    mv -T "$scratch/locale.tar" "$locale_cache"
+    mv -T "$scratch/locale.sha256" "$locale_cache.sha256"
+fi
 printf '%s\n' 'LANG=C.UTF-8' > "$scratch/root/etc/locale.conf"
+sed -i '/^session required pam_systemd.so/i session required pam_env.so envfile=/etc/locale.conf' \
+    "$scratch/root/etc/pam.d/login"
 
 if (("${#desktop_packages[@]}")); then
     pack_base_library() {
@@ -240,16 +255,46 @@ META
     pack_base_library libffi 3.8.3 libffi.so.8 gz MIT LICENSE https://sourceware.org/libffi/
     pack_base_library expat 2.11.0 libexpat.so.1 xz MIT COPYING https://libexpat.github.io/
 fi
-for package in "$kernel" "$wifi_firmware" "$graphics_firmware" \
-        "${desktop_packages[@]}" "${nvidia_packages[@]}"; do
+common=("$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}")
+base="$out/cache/live-base.tar"
+base_key="$( {
+    hash_tree -C "$scratch/root"
+    sha256sum "$out/work/spk" "${common[@]}"
+} | sha256sum | cut -d' ' -f1)"
+if [[ -f "$base" && ! -L "$base" && -f "$base.sha256" && ! -L "$base.sha256" &&
+      "$(head -n1 "$base.sha256")" == "$base_key" &&
+      "$(tail -n +2 "$base.sha256")" == "$(sha256sum < "$base")" ]]; then
+    printf 'Using verified shared live root\n'
+    mv -T "$scratch/root" "$scratch/bootstrap"
+    mkdir "$scratch/root"
+    tar -xpf "$base" -C "$scratch/root"
+else
+    for package in "${common[@]}"; do
+        "$out/work/spk" --root "$scratch/root" get "$package"
+    done
+    tar -cf "$scratch/base.tar" -C "$scratch/root" .
+    chmod 600 "$scratch/base.tar"
+    { printf '%s\n' "$base_key"; sha256sum < "$scratch/base.tar"; } > "$scratch/base.sha256"
+fi
+printf '%s\n' "$profile" > "$scratch/root/usr/share/silen/live-profile"
+for package in "${nvidia_packages[@]}"; do
     "$out/work/spk" --root "$scratch/root" get "$package"
 done
 if (("${#desktop_packages[@]}")); then
     for program in start-cosmic cosmic-session cosmic-comp cosmic-settings-daemon cosmic-panel \
-        cosmic-notifications cosmic-bg cosmic-launcher cosmic-term Xwayland pipewire wpctl; do
+        cosmic-notifications cosmic-bg cosmic-launcher pop-launcher cosmic-term cosmic-applet-network \
+        Xwayland pipewire wireplumber wpctl; do
         [[ -x "$scratch/root/usr/bin/$program" ]] || die "desktop packages are missing $program"
     done
+    # Without polkit, restrict NetworkManager calls on the system bus to root and the live user.
+    policy="$scratch/root/usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf"
+    [[ $(grep -c '<policy context="default">' "$policy") == 1 ]] || die "unexpected NetworkManager policy"
+    sed -i 's/<policy context="default">/<policy user="silen">/' "$policy"
+    sed -i '/^\[main\]$/a auth-polkit=false' "$scratch/root/etc/NetworkManager/NetworkManager.conf"
     install -d "$scratch/root/etc/sysusers.d"
+    printf 'render:x:989:silen\n' >> "$scratch/root/etc/group"
+    printf 'SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="render", MODE="0660"\n' \
+        > "$scratch/root/usr/lib/udev/rules.d/61-silen-render.rules"
     printf 'm silen audio\n' > "$scratch/root/etc/sysusers.d/silen-audio.conf"
     install -d "$scratch/root/etc/profile.d"
     if [[ ! -e "$scratch/root/etc/profile" ]]; then
@@ -261,10 +306,24 @@ unset profile
 PROFILE
     fi
     cat > "$scratch/root/etc/profile.d/silen-cosmic.sh" <<'SESSION'
-if [ "${USER:-}" = silen ] && [ -z "${WAYLAND_DISPLAY:-}" ] &&
-   [ -t 0 ] && [ "$(tty)" = /dev/tty1 ]; then
-    export XDG_SESSION_TYPE=wayland
-    exec /usr/bin/start-cosmic --in-login-shell
+if [[ $- == *i* && $USER == silen && -z ${WAYLAND_DISPLAY:-} && $(tty) == /dev/tty1 ]]; then
+    for attempt in {1..15}; do
+        [[ -S $XDG_RUNTIME_DIR/bus && -n $(compgen -G '/dev/dri/card[0-9]*') ]] && break
+        sleep 1
+    done
+    unset attempt
+    if [[ ${XDG_SEAT:-} == seat0 && ${XDG_VTNR:-} == 1 && -S $XDG_RUNTIME_DIR/bus ]] &&
+        compgen -G '/dev/dri/card[0-9]*' >/dev/null &&
+        [[ $(loginctl show-session "$XDG_SESSION_ID" -p Active --value) == yes ]] &&
+        busctl --user list --no-pager >/dev/null; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        if XDG_SESSION_TYPE=wayland /usr/bin/start-cosmic --in-login-shell >>"$XDG_RUNTIME_DIR/cosmic.log" 2>&1; then
+            exit
+        fi
+        printf 'COSMIC stopped. See %s/cosmic.log and journalctl -b -t cosmic-comp.\n' "$XDG_RUNTIME_DIR" >&2
+    else
+        printf 'COSMIC needs an active seat, a DRM device and a user bus. Check loginctl session-status.\n' >&2
+    fi
 fi
 SESSION
 fi
@@ -279,30 +338,54 @@ if (("${#nvidia_packages[@]}")); then
     printf '%s\n' 'ACTION=="add", SUBSYSTEM=="module", KERNEL=="nvidia", RUN{builtin}+="kmod load nvidia_drm"' \
         > "$scratch/root/usr/lib/udev/rules.d/61-silen-nvidia-drm.rules"
     nvidia_initramfs_files='/usr/lib/modprobe.d/silen-nvidia.conf /usr/lib/udev/rules.d/61-silen-nvidia-drm.rules'
-    printf 'options nvidia-drm modeset=1 fbdev=1\n' > "$scratch/root/usr/lib/modprobe.d/silen-nvidia-drm.conf"
+    printf '%s\n' 'options nvidia NVreg_DeviceFileGID=989 NVreg_DeviceFileMode=0660' \
+        'options nvidia-drm modeset=1 fbdev=1' > "$scratch/root/usr/lib/modprobe.d/silen-nvidia-drm.conf"
     nvidia_initramfs_files+=' /usr/lib/modprobe.d/silen-nvidia-drm.conf'
     install -d "$scratch/root/usr/libexec" "$scratch/root/usr/lib/systemd/system"
     cat > "$scratch/root/usr/libexec/silen-nvidia-devices" <<'DEVICES'
 #!/usr/bin/bash
 set -euo pipefail
 shopt -s nullglob
+for pci in /sys/bus/pci/devices/*; do
+    if [[ $(<"$pci/vendor") == 0x10de && $(<"$pci/class") == 0x03* ]]; then
+        modprobe nvidia_drm
+        break
+    fi
+done
 gpus=(/proc/driver/nvidia/gpus/*/information)
-((${#gpus[@]})) || exit 0
+(("${#gpus[@]}")) || exit 0
+nvidia-modprobe -c 255 -m
 for info in "${gpus[@]}"; do
     minor="$(awk '/^Device Minor:/ {print $NF}' "$info")"
-    [[ "$minor" =~ ^[0-9]+$ ]] || continue
-    /usr/bin/nvidia-modprobe -c "$minor"
+    [[ "$minor" =~ ^[0-9]+$ ]] || { printf 'Missing minor in %s\n' "$info" >&2; exit 1; }
+    nvidia-modprobe -c "$minor"
+    test -c "/dev/nvidia$minor"
 done
-/usr/bin/nvidia-modprobe -m
+test -c /dev/nvidiactl
+test -c /dev/nvidia-modeset
+
+# The vendor UVM helper ignores NVreg_DeviceFileMode and creates both nodes as 0666.
+modprobe nvidia_uvm
+major="$(awk '$2 == "nvidia-uvm" {print $1}' /proc/devices)"
+[[ "$major" =~ ^[0-9]+$ ]]
+for minor in 0 1; do
+    node=/dev/nvidia-uvm
+    if ((minor)); then node+=-tools; fi
+    [[ -c "$node" ]] || mknod -m 0660 "$node" c "$major" "$minor"
+    chmod 0660 "$node"
+    chgrp render "$node"
+done
 DEVICES
     chmod 755 "$scratch/root/usr/libexec/silen-nvidia-devices"
     cat > "$scratch/root/usr/lib/systemd/system/silen-nvidia-devices.service" <<'UNIT'
 [Unit]
 Description=Prepare NVIDIA device nodes
-After=systemd-modules-load.service systemd-udev-trigger.service
+After=systemd-modules-load.service systemd-udev-trigger.service systemd-sysusers.service
 Before=getty@tty1.service
 [Service]
 Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=45
 ExecStart=/usr/libexec/silen-nvidia-devices
 [Install]
 WantedBy=multi-user.target
@@ -310,24 +393,59 @@ UNIT
     install -d "$scratch/root/etc/systemd/system/multi-user.target.wants"
     ln -sfn ../../../../usr/lib/systemd/system/silen-nvidia-devices.service \
         "$scratch/root/etc/systemd/system/multi-user.target.wants/silen-nvidia-devices.service"
-    for module in nvidia nvidia-modeset nvidia-drm nvidia-uvm; do
-        [[ -f "$scratch/root/usr/lib/modules/$release/updates/nvidia/$module.ko" ]] ||
-            die "NVIDIA package is missing $module for $release"
-    done
-    podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
-        -v "$scratch/root/usr/lib/modules:/usr/lib/modules:rw,z" --rootfs "$scratch/root:O" \
-        /usr/bin/bash -s -- "$release" <<'DEPMOD'
-set -euo pipefail
-for module in nvidia nvidia-modeset nvidia-drm nvidia-uvm; do
-    [[ "$(modinfo -F vermagic "/usr/lib/modules/$1/updates/nvidia/$module.ko")" == "$1 "* ]] ||
-        { printf 'Wrong kernel release for %s\n' "$module" >&2; exit 1; }
-done
-depmod "$1"
-DEPMOD
-    dracut_args+=(--omit-drivers nouveau --force-drivers 'nvidia nvidia-modeset nvidia-drm' --add-drivers nvidia-uvm
+    dracut_args+=(--omit-drivers nouveau --add-drivers 'nvidia nvidia-modeset nvidia-drm nvidia-uvm'
         --install "$nvidia_initramfs_files")
-    kernel_args+=' rd.driver.blacklist=nouveau modprobe.blacklist=nouveau nvidia_drm.modeset=1 nvidia_drm.fbdev=1'
+    kernel_args+=' rd.driver.blacklist=nouveau modprobe.blacklist=nouveau'
 fi
+podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
+    -v "$scratch/root/usr/lib/modules:/usr/lib/modules:rw,z" --rootfs "$scratch/root:O" \
+    /usr/bin/bash -s -- "$release" "$profile" "${#desktop_packages[@]}" <<'CHECK'
+set -euo pipefail
+release="$1"
+test -s /usr/lib/locale/C.utf8/LC_CTYPE
+test "$(LC_ALL=C.UTF-8 locale charmap)" = UTF-8
+test -s /usr/share/terminfo/l/linux
+test -s /usr/share/terminfo/x/xterm-256color
+depmod "$release"
+grep -i 'pci:v000010ECd0000C822.* rtw88_8822ce$' "/usr/lib/modules/$release/modules.alias"
+for fw in rtw88/rtw8822c{,_wow}_fw.bin mt7662.bin mediatek/mt7927/WIFI_RAM_CODE_MT6639_2_1.bin \
+        mediatek/WIFI_RAM_CODE_MT7961_1.bin \
+        ath9k_htc/htc_9271-1.4.0.fw regulatory.db{,.p7s}; do
+    test -s "/usr/lib/firmware/$fw" || { printf 'Missing firmware %s\n' "$fw" >&2; exit 1; }
+done
+(( $3 )) || exit 0
+libraries=(/usr/bin/{cosmic-comp,cosmic-applet-network,cosmic-term,Xwayland,pop-launcher}
+    /usr/lib/lib{EGL,EGL_mesa,gbm,GLX,vulkan}.so.* /usr/lib/gbm/dri_gbm.so
+    /usr/lib/dri/{iris,radeonsi,nouveau,virtio_gpu}_dri.so /usr/lib/libvulkan_{intel,radeon}.so)
+if [[ "$2" == standard ]]; then
+    test ! -e /usr/share/glvnd/egl_vendor.d/10_nvidia.json
+    test ! -e /usr/lib/modprobe.d/silen-nvidia.conf
+    test ! -e /usr/bin/nvidia-smi
+else
+    driver="$(modinfo -k "$release" -F version nvidia)"
+    case "$2:$driver" in
+        nvidia:610.*|nvidia-legacy:580.*) ;;
+        *) printf 'Unexpected driver %s for %s\n' "$driver" "$2" >&2; exit 1 ;;
+    esac
+    for module in nvidia nvidia-modeset nvidia-drm nvidia-uvm; do
+        [[ "$(modinfo -k "$release" -F vermagic "$module")" == "$release "* ]]
+        [[ "$(modinfo -k "$release" -F version "$module")" == "$driver" ]]
+        modprobe -S "$release" --show-depends "$module" >/dev/null
+    done
+    for parameter in modeset fbdev; do
+        modinfo -k "$release" -F parm nvidia_drm | grep "^$parameter:"
+    done
+    for fw in $(modinfo -k "$release" -F firmware nvidia); do
+        test -s "/usr/lib/firmware/$fw" || { printf 'Missing firmware %s\n' "$fw" >&2; exit 1; }
+    done
+    test "$(readlink /usr/lib/libEGL_nvidia.so.0)" = "libEGL_nvidia.so.$driver"
+    test "$(readlink -f /usr/lib/gbm/nvidia-drm_gbm.so)" = "/usr/lib/libnvidia-allocator.so.$driver"
+    libraries+=(/usr/lib/lib*vidia*.so.* /usr/lib/gbm/nvidia-drm_gbm.so /usr/bin/nvidia-{modprobe,smi})
+fi
+for file in "${libraries[@]}"; do
+    /usr/lib/ld-linux-x86-64.so.2 --list "$file" >/dev/null
+done
+CHECK
 initramfs_key="$( {
     hash_tree --exclude=./etc/xdg/fastfetch --exclude=./usr/share/silen \
         --exclude=./var/lib/spk --exclude=./usr/bin/spk -C "$scratch/root"
@@ -366,8 +484,18 @@ GRUB
 
 podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
     --userns=keep-id --user "$(id -u):$(id -g)" -v "$work:/work:Z" -w "/work/${scratch##*/}" \
-    "$image" bash -s -- "$jobs" "$name" <<'BUILD'
+    "$image" bash -s -- "$jobs" "$name" "$profile" <<'BUILD'
 set -euo pipefail
+gzip -dc cd/boot/initramfs.img | cpio -it --quiet > initramfs.list
+if [[ "$3" != standard ]]; then
+    for file in root/usr/lib/modules/*/updates/nvidia/nvidia{,-modeset,-drm,-uvm}.ko \
+            root/usr/lib/firmware/nvidia/[0-9]*/*.bin root/usr/lib/modprobe.d/silen-nvidia*.conf \
+            root/usr/lib/udev/rules.d/61-silen-nvidia-drm.rules; do
+        grep -Fxq "${file#root/}" initramfs.list ||
+            { printf 'Missing initramfs file %s\n' "$file" >&2; exit 1; }
+    done
+    if grep '/nouveau.ko$' initramfs.list; then exit 1; fi
+fi
 mkdir -p cd/LiveOS
 mksquashfs root cd/LiveOS/squashfs.img -noappend -all-root -no-xattrs -comp zstd -processors "$1"
 /work/grub/bin/grub-mkstandalone --directory=/work/grub/lib/grub/x86_64-efi --format=x86_64-efi \
@@ -382,7 +510,11 @@ xorriso -as mkisofs -V SILEN_LIVE -e efi.img -no-emul-boot -append_partition 2 0
 sha256sum "$name" > "$name.sha256"
 BUILD
 
-printf '%s\n' "$inputs" > "$scratch/inputs"
+{ printf '%s\n' "$inputs"; cat "$scratch/$name.sha256"; } > "$scratch/inputs"
+if [[ -f "$scratch/base.tar" ]]; then
+    mv -T "$scratch/base.tar" "$base"
+    mv -T "$scratch/base.sha256" "$base.sha256"
+fi
 mv -T -- "$scratch/$name" "$out/iso/$name"
 mv -T -- "$scratch/$name.sha256" "$out/iso/$name.sha256"
 mv -T -- "$scratch/inputs" "$stamp"

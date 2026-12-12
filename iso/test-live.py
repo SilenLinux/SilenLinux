@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import time
 import tomllib
+import wave
 from threading import Thread
 
 parser = argparse.ArgumentParser(description="Boot and test the normal Silen live ISO")
@@ -26,6 +27,7 @@ parser.add_argument("--usb", action="store_true", help="Boot the same ISO as a U
 parser.add_argument("--graphics", action="store_true", help="Attach virtual graphics and sound devices")
 parser.add_argument("--desktop", action="store_true", help="Log into COSMIC and capture the virtual display")
 parser.add_argument("--virgl", action="store_true", help="Use QEMU's GTK display with accelerated virtio graphics")
+parser.add_argument("--audio-probe", type=Path, help="Play a local PipeWire tone generator and check the HDA capture")
 parser.add_argument("--x11-probe", type=Path, help="Draw a window using a local Silen X11 test program")
 parser.add_argument("--profile", choices=("standard", "nvidia", "nvidia-legacy"), default="standard")
 parser.add_argument("--memory", type=int, default=2048, help="Guest memory in MiB")
@@ -36,6 +38,8 @@ if args.signed_repo and not args.hello_package:
     parser.error("--signed-repo requires --hello-package")
 if args.memory < 1024:
     parser.error("--memory must be at least 1024 MiB")
+if args.audio_probe and not (args.graphics or args.desktop):
+    parser.error("--audio-probe requires --graphics or --desktop")
 if args.x11_probe and not args.desktop:
     parser.error("--x11-probe requires --desktop")
 if args.virgl and not args.desktop:
@@ -50,7 +54,7 @@ subprocess.run(
     ["sha256sum", "-c", image.name + ".sha256"], cwd=image.parent, check=True
 )
 
-boot_media = ["-cdrom", str(image), "-boot", "d"]
+boot_media = ["-cdrom", str(image), "-boot", "d", "-device", "qemu-xhci"]
 log_name = f"live{variant}-serial.log"
 if args.usb:
     boot_media = [
@@ -63,9 +67,11 @@ if args.usb:
 graphics = []
 if args.graphics or args.desktop:
     gpu = "virtio-vga-gl" if args.virgl else "virtio-vga"
+    capture = out / "logs" / f"live{variant}-playback.wav"
+    backend = f"wav,id=audio,path={capture}" if args.audio_probe else "none,id=audio"
     graphics = [
         "-vga", "none", "-device", gpu,
-        "-audiodev", "none,id=audio", "-device", "intel-hda",
+        "-audiodev", backend, "-device", "intel-hda",
         "-device", "hda-duplex,audiodev=audio",
     ]
 
@@ -158,6 +164,8 @@ if args.hello_package:
         download_files["/hello.spk"] = package_data
 if args.x11_probe:
     download_files["/x11-probe"] = args.x11_probe.read_bytes()
+if args.audio_probe:
+    download_files["/tone"] = args.audio_probe.read_bytes()
 if download_files:
     download = HTTPServer(("127.0.0.1", 0), PackageDownload)
     Thread(target=download.serve_forever, daemon=True).start()
@@ -217,6 +225,44 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             send(b"silen")
             expect(b"$ ")
 
+        def wifi():
+            send(
+                b'(set -e; busctl --system call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager '
+                b'org.freedesktop.NetworkManager GetPermissions >/dev/null; '
+                b'if sudo -n -u nobody busctl --system call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager '
+                b'org.freedesktop.NetworkManager GetPermissions >/tmp/denied 2>&1; then exit 1; fi; '
+                b'grep -Ei "denied|not allowed|rejected" /tmp/denied; '
+                b'sudo -n modprobe mac80211_hwsim radios=2; '
+                b'for attempt in {1..30}; do '
+                b'mapfile -t radios < <(nmcli -t -f DEVICE,TYPE,STATE device | sed -n "s/:wifi:disconnected$//p" | grep -v :); '
+                b'if (( ${#radios[@]} == 2 )); then break; fi; sleep 1; done; '
+                b'nmcli device; rfkill list; test "${#radios[@]}" = 2; '
+                b'systemctl is-active wpa_supplicant; '
+                b'busctl --system --no-pager status fi.w1.wpa_supplicant1; '
+                b'ap=${radios[0]}; sta=${radios[1]}; key=$(cat /proc/sys/kernel/random/uuid); '
+                b'nmcli con add type wifi ifname "$ap" con-name test-ap ssid SilenVM wifi.mode ap '
+                b'wifi.band bg wifi.channel 1 wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$key" '
+                b'ipv4.method manual ipv4.addresses 192.0.2.1/24 ipv6.method disabled; '
+                b'nmcli -w 20 con up test-ap; '
+                b'for attempt in {1..5}; do '
+                b'if nmcli -g SSID dev wifi list ifname "$sta" --rescan yes | grep -Fx SilenVM; then break; fi; sleep 1; done; '
+                b'nmcli -g SSID dev wifi list ifname "$sta" --rescan no | grep -Fx SilenVM; '
+                b'nmcli con add type wifi ifname "$sta" con-name test-client ssid SilenVM '
+                b'wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$key" '
+                b'ipv4.method manual ipv4.addresses 192.0.2.2/24 ipv6.method disabled; '
+                b'nmcli -w 25 con up test-client; nmcli -t -f ACTIVE,SSID dev wifi list ifname "$sta" --rescan no | grep -Fx yes:SilenVM; '
+                b'nmcli con delete test-client test-ap; printf "SILEN_RADIOS_%s\\n" OK)'
+            )
+            try:
+                expect(b"SILEN_RADIOS_OK", timeout=110)
+            except RuntimeError:
+                send(
+                    b'nmcli dev; sudo -n journalctl -b --no-pager -u NetworkManager -u wpa_supplicant -n 80; '
+                    b'sudo -n dmesg | tail -50; printf "SILEN_RADIOS_%s\\n" END'
+                )
+                expect(b"SILEN_RADIOS_END", timeout=30)
+                raise
+
         def desktop():
             def receive():
                 while True:
@@ -263,6 +309,20 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 with connection.makefile("rwb", buffering=0) as stream:
                     receive()
                     monitor("qmp_capabilities")
+                    keys(("ctrl-alt-f2",))
+                    time.sleep(1)
+                    keys((*"silen", "ret"))
+                    time.sleep(2)
+                    keys((*"silen", "ret"))
+                    time.sleep(2)
+                    keys((*"nmtui", "ret"))
+                    send(b'for i in {1..15}; do if pgrep -t tty2 -x nmtui; then printf "SILEN_TUI_%s\\n" OK; break; fi; sleep 1; done')
+                    expect(b"SILEN_TUI_OK", timeout=25)
+                    time.sleep(1)
+                    screenshot("nmtui")
+                    keys(("esc",))
+                    time.sleep(1)
+                    keys((*"exit", "ret"))
                     keys(("ctrl-alt-f1",))
                     screenshot("tty1")
                     keys("silen")
@@ -275,6 +335,14 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         b'for display in "$XDG_RUNTIME_DIR"/wayland-*; do '
                         b'if pgrep -u 1000 -x cosmic-comp >/dev/null && '
                         b'pgrep -u 1000 -x cosmic-panel >/dev/null && '
+                        b'pgrep -u 1000 -x cosmic-session >/dev/null && '
+                        b'pgrep -u 1000 -x cosmic-settings >/dev/null && '
+                        b'pgrep -u 1000 -x cosmic-bg >/dev/null && '
+                        b'pgrep -u 1000 -x cosmic-notifica >/dev/null && '
+                        b'pgrep -u 1000 -f "^(/usr/bin/)?cosmic-applet-network" >/dev/null && '
+                        b'pgrep -u 1000 -x Xwayland >/dev/null && '
+                        b'pgrep -u 1000 -x wireplumber >/dev/null && '
+                        b'pgrep -u 1000 -x pipewire >/dev/null && '
                         b'test -S "$display" && '
                         b'systemctl --user show-environment | grep -q "^WAYLAND_DISPLAY=" && '
                         b'test -S "$XDG_RUNTIME_DIR/pulse/native" && '
@@ -286,6 +354,7 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         expect(b"SILEN_DESKTOP_OK", timeout=110)
                     except RuntimeError:
                         send(
+                            b'tail -n 50 "$XDG_RUNTIME_DIR/cosmic.log"; loginctl --no-pager list-sessions; '
                             b'sudo -n journalctl -b --no-pager _COMM=cosmic-session -n 60; '
                             b'sudo -n journalctl -b --no-pager -t cosmic-comp -n 120; '
                             b'sudo -n journalctl -b --no-pager -t wireplumber | grep -Ei "alsa|card[0-9]" | tail -n 60; '
@@ -299,7 +368,18 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         failure_screenshot("desktop-failure")
                         raise
                     send(
-                        b'wpctl status; loginctl seat-status seat0; '
+                        b'active=$(loginctl show-seat seat0 -p ActiveSession --value); '
+                        b'loginctl show-session "$active" -p TTY -p Name -p Active -p Seat; '
+                        b'test "$(loginctl show-session "$active" -p TTY --value)" = tty1 && '
+                        b'test "$(loginctl show-session "$active" -p Name --value)" = silen && '
+                        b'test "$(loginctl show-session "$active" -p Active --value)" = yes && '
+                        b'test -r /dev/dri/renderD128 && test -w /dev/dri/renderD128 && '
+                        b'systemctl --user show-environment | grep -Fx XDG_SESSION_TYPE=wayland && '
+                        b'printf "SILEN_SEAT_%s\\n" OK'
+                    )
+                    expect(b"SILEN_SEAT_OK", timeout=20)
+                    send(
+                        b'wpctl status; loginctl --no-pager seat-status seat0; '
                         b'id; pgrep -a Xwayland; ls -la /tmp/.X11-unix /dev/dri /dev/snd; '
                         b'systemctl --user show-environment | grep -E "^(DISPLAY|WAYLAND_DISPLAY|XDG_SESSION_TYPE)="; '
                         b'sudo -n journalctl -b --no-pager -t cosmic-comp -n 120; '
@@ -333,6 +413,25 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         failure_screenshot("terminal-failure")
                         raise
                     screenshot("terminal")
+                    keys(("f11",))
+                    time.sleep(2)
+                    keys((*"nmtui", "ret"))
+                    send(b'for i in {1..15}; do if ps -u silen -o tty=,comm= | grep -E "pts/[0-9]+ +nmtui$"; then printf "SILEN_GUI_TUI_%s\\n" OK; break; fi; sleep 1; done')
+                    expect(b"SILEN_GUI_TUI_OK", timeout=25)
+                    time.sleep(3)
+                    screenshot("terminal-nmtui")
+                    keys(("esc", "f11"))
+                    time.sleep(1)
+                    keys(("meta_l-slash",))
+                    send(
+                        b'for i in {1..20}; do if pgrep -u 1000 -x cosmic-launcher && pgrep -u 1000 -x pop-launcher; '
+                        b'then printf "SILEN_LAUNCHER_%s\\n" OK; break; fi; sleep 1; done'
+                    )
+                    expect(b"SILEN_LAUNCHER_OK", timeout=30)
+                    keys("terminal")
+                    time.sleep(3)
+                    screenshot("launcher")
+                    keys(("esc",))
                     if args.x11_probe:
                         url = f"http://10.0.2.2:{download.server_port}/x11-probe"
                         send(
@@ -381,6 +480,7 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             expect(b"SILEN_LIVE_OK")
             send(
                 b'systemctl is-active dbus.service systemd-logind.service && '
+                b'test "$LANG" = C.UTF-8 && locale -a | grep -Fx C.utf8 && '
                 b'test "$(locale charmap)" = UTF-8 && '
                 b'test -n "$XDG_SESSION_ID" && test "$XDG_RUNTIME_DIR" = /run/user/1000 && '
                 b'test "$(loginctl show-session "$XDG_SESSION_ID" -p Name --value)" = silen && '
@@ -400,6 +500,7 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 b'find live-test-dir -name moved | grep -Fx live-test-dir/moved && '
                 b'ls live-test-dir && (cd live-test-dir && pwd && cat moved) && '
                 b'rm live-test-dir/moved && rmdir live-test-dir && '
+                b'lspci -nnk && lsusb && lsmod && '
                 b'free && df / && lsblk && top -b -n1 >/dev/null && mount | grep -m1 overlay && '
                 b'test -s /tmp/live-test.tar && diff live-test live-test && '
                 b'xz -c live-test | xz -dc | cmp - live-test && '
@@ -419,6 +520,8 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             if args.profile == "standard":
                 send(
                     b'test ! -e /usr/share/glvnd/egl_vendor.d/10_nvidia.json && '
+                    b'test ! -e /usr/bin/nvidia-smi && ! sudo -n spk ls | grep "^nvidia" && '
+                    b'test ! -e /usr/lib/gbm/nvidia-drm_gbm.so && '
                     b'test ! -e /usr/lib/modprobe.d/silen-nvidia.conf && '
                     b'printf "SILEN_PROFILE_%s\\n" OK'
                 )
@@ -433,6 +536,11 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         'grep -Fx "blacklist nouveau" /usr/lib/modprobe.d/silen-nvidia.conf && '
                         'test -s /usr/share/glvnd/egl_vendor.d/10_nvidia.json && '
                         'test -x /usr/bin/nvidia-modprobe && '
+                        'test ! -u /usr/bin/nvidia-modprobe && '
+                        'systemctl is-active silen-nvidia-devices && '
+                        'test ! -e /sys/module/nvidia && test ! -e /dev/nvidiactl && '
+                        'test -s /usr/lib/firmware/nvidia/$driver/gsp_tu10x.bin && '
+                        'test -s /usr/lib/gbm/nvidia-drm_gbm.so && '
                         'test -x /usr/libexec/silen-nvidia-devices && '
                         'grep -Fx "options nvidia-drm modeset=1 fbdev=1" /usr/lib/modprobe.d/silen-nvidia-drm.conf && '
                         'modprobe --show-depends nvidia_drm | grep -F /updates/nvidia/nvidia-modeset.ko && '
@@ -442,23 +550,43 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 )
             expect(b"SILEN_PROFILE_OK", timeout=30)
             send(
-                b'nm-online --quiet --timeout=30 && systemctl is-active NetworkManager && '
+                f'test "$(cat /usr/share/silen/live-profile)" = "{args.profile}" && '.encode()
+                + b'nm-online --quiet --timeout=30 && systemctl is-active NetworkManager && '
                 b'! systemctl is-active --quiet systemd-networkd && '
+                b'ip -4 address show scope global | grep -F "10.0.2.15/" && '
+                b'modinfo rtw88_8822ce | grep -i c822 && test -s /usr/lib/firmware/rtw88/rtw8822c_fw.bin && '
                 b'modinfo cfg80211 >/dev/null && modinfo mac80211 >/dev/null && '
                 b'modinfo rtl8xxxu >/dev/null && modinfo rtw88_8822bu >/dev/null && '
                 b'nmcli device status && nmcli device wifi list && '
-                b'sudo -n systemctl start wpa_supplicant.service && '
-                b'busctl --system --no-pager list | grep -F fi.w1.wpa_supplicant1 && '
+                b'grep -Fx wifi.backend=wpa_supplicant /etc/NetworkManager/NetworkManager.conf && '
                 b'sudo -n spk ls | grep -F linux-firmware-wifi && '
                 b'test -s /usr/lib/firmware/regulatory.db.p7s && '
                 b'printf "SILEN_NM_%s\\n" OK'
             )
             expect(b"SILEN_NM_OK", timeout=60)
-            send(b'stty rows 24 cols 80 && TERM=vt100 sudo -n nmtui')
+            if args.desktop:
+                wifi()
+            else:
+                send(
+                    b'sudo -n systemctl start wpa_supplicant && busctl --system --no-pager status fi.w1.wpa_supplicant1 && '
+                    b'printf "SILEN_WPA_%s\\n" OK'
+                )
+                expect(b"SILEN_WPA_OK", timeout=30)
+            send(b'stty rows 24 cols 80 && TERM=linux sudo -n nmtui')
+            expect("─".encode(), timeout=30)
             expect(b"Edit a connection", timeout=30)
             guest.stdin.write(b"\x1b")
             guest.stdin.flush()
             expect(b"$ ", timeout=30)
+            send(b'TERM=linux nano -I /tmp/tui-test')
+            expect(b"GNU nano", timeout=20)
+            guest.stdin.write(b"\x18")
+            guest.stdin.flush()
+            expect(b"$ ", timeout=20)
+            send(b'TERM=xterm-256color vim -Nu NONE -i NONE /tmp/tui-test')
+            expect(b"[New", timeout=20)
+            send(b":q!")
+            expect(b"$ ", timeout=20)
             send(
                 b'for attempt in {1..15}; do '
                 b'if getent ahostsv4 kernel.org; then printf "SILEN_DNS_%s\\n" OK; break; fi; '
@@ -499,6 +627,13 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                     )
                     send(command.encode())
                     expect(b"SILEN_PACKAGE_OK")
+            if args.audio_probe:
+                send((
+                    f'curl -fsS http://10.0.2.2:{download.server_port}/tone -o /tmp/audio-probe && '
+                    'chmod 755 /tmp/audio-probe && timeout --preserve-status 5 /tmp/audio-probe && '
+                    'printf "SILEN_AUDIO_%s\\n" OK'
+                ).encode())
+                expect(b"SILEN_AUDIO_OK", timeout=30)
             if args.desktop:
                 desktop()
             send(b"sudo -n reboot")
@@ -512,10 +647,16 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             if guest.poll() is None:
                 guest.kill()
 
+if args.audio_probe:
+    with wave.open(str(capture)) as playback:
+        samples = playback.readframes(playback.getnframes())
+        if sum(value != 0 for value in samples) < 4096:
+            raise RuntimeError(f"No sustained audio in {capture}")
 print("The live ISO passed the UEFI, login, D-Bus, logind, virtual terminal, overlay, tools, SPK, NetworkManager, DNS, reboot and poweroff checks.")
 if args.graphics or args.desktop:
     print("The live ISO also detected the virtual DRM and HDA devices with matching kernel modules.")
 if args.desktop:
+    print("Two simulated radios scanned and connected using WPA-PSK through NetworkManager.")
     print("COSMIC started its panel and Wayland session. A virtual ALSA playback device was available through PipeWire.")
     print("The COSMIC terminal accepted a command typed through the virtual keyboard.")
     print("COSMIC logged out through its session service.")

@@ -10,8 +10,10 @@ revision=1
 case "$profile" in
     wifi)
         description="Firmware for supported network adapters"
-        revision=2
-        prefixes=(intel/iwlwifi/ iwlwifi- mediatek/WIFI mediatek/mt76 rtlwifi/ rtw88/ rtw89/ ath11k/ ath9k_htc/ htc_ cypress/cyfmac brcm/brcmfmac rtl_nic/rtl815)
+        revision=3
+        prefixes=(intel/iwlwifi/ iwlwifi- mediatek/WIFI mediatek/mt7925/WIFI
+            mediatek/mt7927/WIFI mediatek/mt7610 mediatek/mt7662 mt7662 rtlwifi/ rtw88/ rtw89/
+            ath9k_htc/ htc_ ath10k/ ath11k/ cypress/cyfmac brcm/brcmfmac rtl_nic/)
         ;;
     graphics)
         description="Firmware for supported graphics devices"

@@ -87,6 +87,7 @@ stage_driver() {
             ln -s -- "$library" "$root/usr/lib/$soname"
         fi
     done
+    ln -s libnvidia-allocator.so.1 "$root/usr/lib/libnvidia-allocator.so"
     ln -s ../libnvidia-allocator.so.1 "$root/usr/lib/gbm/nvidia-drm_gbm.so"
     install -Dm644 10_nvidia.json "$root/usr/share/glvnd/egl_vendor.d/10_nvidia.json"
     for file in 10_nvidia_wayland.json 15_nvidia_gbm.json 20_nvidia_xcb.json 20_nvidia_xlib.json; do

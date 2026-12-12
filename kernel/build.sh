@@ -138,20 +138,14 @@ rm -- "linux-$version.tar"
 cd "linux-$version"
 
 make KCONFIG_ALLCONFIG=/build/config allnoconfig
-for symbol in EFI EFI_STUB MTRR X86_PAT VT_CONSOLE CONSOLE_TRANSLATIONS FRAMEBUFFER_CONSOLE WIRELESS WLAN BLK_DEV_DM BLK_DEV_NVME VFAT_FS USB_XHCI_PCI USB_STORAGE USB_HID FILE_LOCKING BLK_DEV_INITRD DEVTMPFS SERIAL_8250_CONSOLE VIRTIO_BLK VIRTIO_NET SCSI_VIRTIO SQUASHFS_ZSTD OVERLAY_FS EXT4_FS; do
-    if ! grep -Fxq "CONFIG_$symbol=y" .config; then
-        printf 'Missing required kernel config %s\n' "$symbol" >&2
-        exit 1
-    fi
-done
-for symbol in DRM_I915 DRM_XE DRM_AMDGPU DRM_NOUVEAU DRM_VIRTIO_GPU SND_HDA_INTEL SND_USB_AUDIO SND_VIRTIO FUSE_FS CFG80211 MAC80211 RFKILL IWLWIFI IWLMVM RTL8XXXU RTW88_8822BU RTW88_8821CU; do
-    if ! grep -Fxq "CONFIG_$symbol=m" .config; then
-        printf 'Missing required kernel module CONFIG_%s\n' "$symbol" >&2
-        exit 1
-    fi
-done
 scripts/config --set-str LOCALVERSION "-silen.$package_release"
 make olddefconfig
+awk 'NR == FNR { enabled[$0] = 1; next }
+     /^CONFIG_/ && !($0 in enabled) {
+         print "Kernel configuration lost " $0 > "/dev/stderr"
+         missing = 1
+     }
+     END { exit missing }' .config /build/config
 make -j"$jobs" bzImage modules
 release="$(make -s kernelrelease)"
 install -Dm644 arch/x86/boot/bzImage "/build/linux/root/boot/vmlinuz-$release"
@@ -164,6 +158,12 @@ if [[ -d /build/linux/root/lib/modules && ! -L /build/linux/root/lib ]]; then
 fi
 modules="/build/linux/root/usr/lib/modules/$release"
 [[ -d "$modules" ]]
+for module in i915 xe amdgpu nouveau virtio-gpu cfg80211 mac80211 mac80211_hwsim \
+        iwlwifi iwlmvm rtl8xxxu rtw88_8822ce rtw88_8822bu rtw89_8852be \
+        mt7921e mt7921u ath9k ath9k_htc ath10k_pci ath11k_pci brcmfmac; do
+    [[ -n "$(find "$modules/kernel" -name "$module.ko" -print -quit)" ]] ||
+        { printf 'Missing installed kernel module %s\n' "$module" >&2; exit 1; }
+done
 rm -f -- "$modules/build" "$modules/source"
 ln -s "../../../src/linux-$release" "$modules/build"
 

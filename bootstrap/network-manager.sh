@@ -108,14 +108,24 @@ if [[ ! -f "$sysroot/usr/lib/pkgconfig/libnewt.pc" ]]; then
         make instroot="$sysroot" install
     )
 fi
-if [[ ! -x "$sysroot/usr/bin/wpa_supplicant" || ! -f "$sysroot/.wpa-supplicant-dbus" ]]; then
-    tar -xf /work/sources/wpa_supplicant-2.12.2.tar.gz
+wpa_source=/work/sources/wpa_supplicant-2.12.2.tar.gz
+wpa_files=("$sysroot"/usr/bin/{wpa_supplicant,wpa_cli} "$sysroot/usr/share/dbus-1/system.d/wpa_supplicant.conf"
+    "$sysroot/usr/share/dbus-1/system-services/fi.w1.wpa_supplicant1.service"
+    "$sysroot/usr/lib/systemd/system/wpa_supplicant.service")
+tar -xOf "$wpa_source" wpa_supplicant-2.12.2/wpa_supplicant/defconfig > wpa.config
+printf 'CONFIG_TLS=openssl\n' >> wpa.config
+for feature in DRIVER_NL80211 LIBNL32 CTRL_IFACE_DBUS_NEW CTRL_IFACE_DBUS_INTRO EAP_TLS SAE AP; do
+    grep -Fxq "CONFIG_$feature=y" wpa.config ||
+        { printf 'Missing wpa_supplicant feature %s\n' "$feature" >&2; exit 1; }
+done
+wpa_sums() {
+    sha256sum "$wpa_source" wpa.config "${wpa_files[@]}"
+}
+if [[ ! -f /work/wpa.sha256 || "$(cat /work/wpa.sha256)" != "$(wpa_sums)" ]]; then
+    tar -xf "$wpa_source"
     (
         cd wpa_supplicant-2.12.2/wpa_supplicant
-        cp defconfig .config
-        sed -i -E '/^CONFIG_(TLS|DRIVER_NL80211|LIBNL32|CTRL_IFACE_DBUS_NEW|CTRL_IFACE_DBUS_INTRO)=/d' .config
-        printf '%s\n' CONFIG_TLS=openssl CONFIG_DRIVER_NL80211=y CONFIG_LIBNL32=y \
-            CONFIG_CTRL_IFACE_DBUS_NEW=y CONFIG_CTRL_IFACE_DBUS_INTRO=y >> .config
+        cp "$scratch/wpa.config" .config
         export EXTRA_CFLAGS="$(pkg-config --cflags dbus-1 libnl-3.0)"
         make -j"$jobs"
         install -Dm755 wpa_supplicant "$sysroot/usr/bin/wpa_supplicant"
@@ -125,7 +135,8 @@ if [[ ! -x "$sysroot/usr/bin/wpa_supplicant" || ! -f "$sysroot/.wpa-supplicant-d
             > "$sysroot/usr/share/dbus-1/system-services/fi.w1.wpa_supplicant1.service"
         sed 's|@BINDIR@|/usr/bin|g' systemd/wpa_supplicant.service.in > "$sysroot/usr/lib/systemd/system/wpa_supplicant.service"
     )
-    touch "$sysroot/.wpa-supplicant-dbus"
+    wpa_sums > wpa.sha256
+    mv -T wpa.sha256 /work/wpa.sha256
 fi
 tar -xf /work/sources/wireless-regdb-2026.09.03.tar.xz
 for file in regulatory.db regulatory.db.p7s; do
@@ -133,7 +144,8 @@ for file in regulatory.db regulatory.db.p7s; do
 done
 install -Dm644 wireless-regdb-2026.09.03/LICENSE "$sysroot/usr/share/licenses/wireless-regdb/LICENSE"
 
-if [[ ! -f "$sysroot/.networkmanager" ]]; then
+wifi_plugin="$sysroot/usr/lib/NetworkManager/1.58.1/libnm-device-plugin-wifi.so"
+if [[ ! -f "$sysroot/.networkmanager" || ! -s "$wifi_plugin" ]]; then
     tar -xf /work/sources/NetworkManager-1.58.1.tar.xz
     meson setup nm NetworkManager-1.58.1 --cross-file=/work/silen.ini --wrap-mode=nodownload \
         --prefix=/usr --libdir=lib --sbindir=bin --libexecdir=libexec --sysconfdir=/etc --localstatedir=/var \
@@ -141,14 +153,17 @@ if [[ ! -f "$sysroot/.networkmanager" ]]; then
         -Dconfig_auth_polkit_default=root-only -Dsession_tracking_consolekit=false -Dreadline=libreadline \
         -Dintrospection=false -Dvapi=false -Dqt=false -Dman=false -Dtests=no -Dmodem_manager=false \
         -Dppp=false -Dovs=false -Dnbft=false -Debpf=false -Dclat=false -Dnm_cloud_setup=false \
-        -Dfirewalld_zone=false -Difupdown=false -Dconfig_dhcp_default=internal \
+        -Dfirewalld_zone=false -Difupdown=false -Dconfig_dhcp_default=internal -Dwifi=true -Diwd=false \
         -Dsystemdsystemunitdir=/usr/lib/systemd/system -Dudev_dir=/usr/lib/udev
     ninja -C nm -j"$jobs"
     DESTDIR="$sysroot" meson install -C nm --no-rebuild
     touch "$sysroot/.networkmanager"
 fi
-"$sysroot/lib64/ld-linux-x86-64.so.2" --inhibit-cache --library-path "$sysroot/usr/lib:$sysroot/usr/lib/systemd" \
-    "$sysroot/usr/bin/nmcli" --version
+loader=("$sysroot/lib64/ld-linux-x86-64.so.2" --inhibit-cache --library-path "$sysroot/usr/lib:$sysroot/usr/lib/systemd")
+"${loader[@]}" --list "$wifi_plugin" >/dev/null
+"${loader[@]}" "$sysroot/usr/bin/wpa_supplicant" -h | grep 'nl80211 ='
+"${loader[@]}" --list "$sysroot/usr/bin/wpa_supplicant" | grep 'libdbus-1.so'
+"${loader[@]}" "$sysroot/usr/bin/nmcli" --version
 cd /work
 rm -rf -- "$scratch"
 BUILD
