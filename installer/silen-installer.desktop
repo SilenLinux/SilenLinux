@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Install Silen Linux
+Exec=silen-installer
+Icon=silen
+Terminal=false
+Categories=System;

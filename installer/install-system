@@ -1,0 +1,241 @@
+#!/usr/bin/bash
+set -Eeuo pipefail
+export PATH=/usr/bin:/usr/sbin LC_ALL=C
+umask 077
+
+media=/run/initramfs/live
+image=$media/LiveOS/squashfs.img
+stage() { printf '%s\n' "$*"; }
+die() { printf '%s\n' "$*" >&2; exit 1; }
+
+boot_disks() {
+    local source options disks
+    read -r source options < <(findmnt -rnM "$media" -o SOURCE,OPTIONS) || return 1
+    [[ -b $source && ,$options, == *,ro,* ]] || return 1
+    disks=$(lsblk -snrpo PATH,TYPE "$source" | awk '$2=="disk" || $2=="rom" {print $1}') || return 1
+    [[ -n $disks ]] || return 1
+    printf '%s\n' "$disks"
+}
+
+eligible() {
+    local disk=$1 seq=$2 boot=$3 name="/sys/class/block/${1##*/}"
+    local rows node kind mounts holder number found=0
+    [[ $disk =~ ^/dev/(sd[a-z]+|vd[a-z]+|nvme[0-9]+n[0-9]+)$ && -b $disk && ! -L $disk ]] || return 1
+    [[ $seq =~ ^[0-9]+$ && $(<"$name/diskseq") == "$seq" ]] || return 1
+    [[ $(<"$name/ro") == 0 && $(<"$name/removable") == 0 ]] || return 1
+    [[ $(<"$name/size") -ge 33554432 ]] || return 1
+    [[ $'\n'$boot$'\n' != *$'\n'"$disk"$'\n'* ]] || return 1
+    rows=$(lsblk -rpn -o PATH,TYPE,MOUNTPOINTS "$disk") || return 1
+    while read -r node kind mounts; do
+        [[ ($kind == disk || $kind == part) && -z $mounts ]] || return 1
+        number=$(<"/sys/class/block/${node##*/}/dev")
+        if [[ $EUID == 0 ]]; then
+            [[ -r /proc/1/mountinfo ]] || return 1
+            if awk -v number="$number" '$3==number {seen=1} END{exit !seen}' /proc/1/mountinfo; then return 1; fi
+        fi
+        for holder in "/sys/class/block/${node##*/}/holders/"*; do
+            [[ ! -e $holder ]] || return 1
+        done
+        if awk -v node="$node" '$1 == node {seen=1} END {exit !seen}' /proc/swaps; then return 1; fi
+        found=1
+    done <<< "$rows"
+    ((found))
+}
+
+extract_system() {
+    tar --numeric-owner --xattrs --xattrs-include='*' --acls --one-file-system \
+        --exclude='./dev' --exclude='./proc' --exclude='./sys' --exclude='./run' \
+        --exclude='./tmp' --exclude='./home' --exclude='./var/log' --exclude='./var/tmp' \
+        --exclude='./var/lib/NetworkManager' --exclude='./etc/NetworkManager/system-connections' \
+        --exclude='./etc/ssh/ssh_host_*' --exclude='./var/cache/spk' \
+        -C "$1" -cpf - . |
+    tar --numeric-owner --xattrs --xattrs-include='*' --acls --same-permissions -C "$2" -xpf -
+}
+
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+
+if [[ ${1:-} == --list ]]; then
+    boot=$(boot_disks) || die 'The live boot device could not be identified'
+    while read -r disk kind; do
+        [[ $kind == disk && -r /sys/class/block/${disk##*/}/diskseq ]] || continue
+        seq=$(<"/sys/class/block/${disk##*/}/diskseq")
+        eligible "$disk" "$seq" "$boot" || continue
+        partitions=$(lsblk -nrpo PATH,SIZE,TYPE "$disk" |
+            awk '$3=="part" {printf "  %s (%s)", $1, $2}')
+        printf '%s\t%s\t%s%s\n' "$disk" "$seq" "$(lsblk -dnro SIZE,MODEL "$disk")" "$partitions"
+    done < <(lsblk -dnrpo PATH,TYPE)
+    exit 0
+fi
+
+[[ $# == 0 && $EUID == 0 ]] || die 'The installer backend requires administrative access'
+[[ $(findmnt -rnM / -o PROPAGATION) == private ]] || die 'Run the backend in a private mount namespace'
+[[ -d /sys/firmware/efi && $(uname -m) == x86_64 ]] || die 'Boot the installer in 64-bit UEFI mode'
+for fd in disk seq confirmation user host layout zone password; do
+    IFS= read -r -d '' "$fd" || die 'Incomplete install request'
+done
+[[ $confirmation == "ERASE $disk" ]] || die 'Disk erase confirmation does not match'
+[[ $user =~ ^[a-z_][a-z0-9_-]{0,30}$ && $user != root ]] || die 'Invalid username'
+[[ $host =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] || die 'Invalid hostname'
+[[ $layout == us ]] || die 'This image supports the US keyboard layout'
+[[ $zone =~ ^[[:alnum:]_+/-]+$ && $zone != /* && $zone != *..* ]] || die 'Invalid timezone'
+[[ ${#password} -ge 8 && ${#password} -le 256 && $password != *[$'\r\n:']* ]] || die 'Invalid password'
+
+exec 9>/run/silen-installer.lock
+flock -n 9 || die 'An installation is already running'
+boot=$(boot_disks) || die 'The live boot device could not be identified'
+eligible "$disk" "$seq" "$boot" || die 'The selected disk is unavailable or in use'
+
+stage 'Verifying the offline system'
+for tool in parted mkfs.fat mkfs.ext4 udevadm tar blkid mount umount chroot cmp diff; do
+    command -v "$tool" >/dev/null || die "Installer image is missing $tool"
+done
+grub=$media/installer/grub
+[[ -x $grub/bin/grub-mkstandalone && -d $grub/lib/grub/x86_64-efi ]] || die 'Installer image is missing GRUB tools'
+"$grub/bin/grub-mkstandalone" --version >/dev/null
+[[ -f $image && ! -L $image && -r $media/LiveOS/squashfs.sha256 ]] || die 'Installer image is missing its filesystem digest'
+[[ $(sha256sum < "$image") == "$(<"$media/LiveOS/squashfs.sha256")" ]] || die 'System filesystem checksum failed'
+
+work=$(mktemp -d /run/silen-install.XXXXXXXX)
+src=$work/source
+root=$work/root
+cleanup() {
+    local status=$?
+    trap - EXIT
+    umount -R "$root" 2>/dev/null || :
+    umount "$src" 2>/dev/null || :
+    rmdir "$root" "$src" "$work" 2>/dev/null || :
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+mkdir "$src" "$root"
+mount -t squashfs -o loop,ro,nosuid,nodev,noexec "$image" "$src"
+grep -Eq '^ID=(silen|"silen")$' "$src/usr/lib/os-release" || die 'Unexpected system filesystem'
+[[ -f $src/usr/share/zoneinfo/$zone && -s $src/etc/spk/repository.toml ]] || die 'Missing timezone or SPK configuration'
+[[ -d $src/var/lib/spk && -s $src/etc/spk/root ]] || die 'Missing installed SPK database'
+[[ -u $src/usr/bin/sudo && $(stat -c '%u:%a' "$src/usr/bin/sudo") == 0:4755 ]] || die 'Trusted sudo is missing'
+for file in bash start-cosmic cosmic-comp firefox spk sudo visudo useradd userdel usermod groupadd chpasswd dracut; do
+    [[ -x $src/usr/bin/$file ]] || die "System filesystem is missing $file"
+done
+if awk -F: -v user="$user" '$1==user && $1!="silen" {found=1} END{exit !found}' "$src/etc/passwd"; then
+    die 'The username is reserved by the system'
+fi
+shopt -s nullglob
+kernels=("$src"/boot/vmlinuz-*)
+((${#kernels[@]} == 1)) || die 'Expected exactly one installed kernel'
+release=${kernels[0]##*/vmlinuz-}
+[[ $release =~ ^[A-Za-z0-9._+-]+$ && -d $src/usr/lib/modules/$release ]] || die 'Kernel modules are missing'
+profile=$(<"$src/usr/share/silen/live-profile")
+[[ $profile == standard || $profile == nvidia || $profile == nvidia-legacy ]] || die 'Unknown graphics profile'
+
+stage 'Preparing storage'
+boot=$(boot_disks) || die 'The live boot device could not be revalidated'
+eligible "$disk" "$seq" "$boot" || die 'The disk changed or is now in use'
+parted --script --align optimal "$disk" mklabel gpt mkpart ESP fat32 1MiB 1025MiB set 1 esp on mkpart Silen ext4 1025MiB 100%
+udevadm settle
+[[ $(<"/sys/class/block/${disk##*/}/diskseq") == "$seq" ]] || die 'The selected disk changed'
+partition_rows=$(lsblk -pnro PATH,TYPE "$disk")
+esp=
+system=
+while read -r node kind; do
+    [[ $kind == part ]] || continue
+    case "$(cat "/sys/class/block/${node##*/}/partition")" in
+        1) [[ -z $esp ]] || die 'Duplicate EFI partition'; esp=$node ;;
+        2) [[ -z $system ]] || die 'Duplicate root partition'; system=$node ;;
+        *) die 'Unexpected partition number' ;;
+    esac
+done <<< "$partition_rows"
+[[ -b $esp && -b $system ]] || die 'Expected two new partitions'
+eligible "$disk" "$seq" "$boot" || die 'A new partition is in use'
+stage 'Creating filesystems'
+mkfs.fat -F 32 -n SILEN_EFI "$esp"
+mkfs.ext4 -F -L SILEN_ROOT "$system"
+root_uuid=$(blkid -s UUID -o value "$system")
+esp_uuid=$(blkid -s UUID -o value "$esp")
+[[ $root_uuid =~ ^[a-f0-9-]{36}$ && $esp_uuid =~ ^[A-F0-9-]{9}$ ]] || die 'Filesystem IDs could not be read'
+mount -o nosuid,nodev "$system" "$root"
+
+stage 'Extracting the complete Silen system'
+extract_system "$src" "$root"
+install -d -m755 "$root"/{dev,proc,sys,run,home,var/log,boot/efi} "$root/etc/NetworkManager/system-connections"
+chmod 700 "$root/etc/NetworkManager/system-connections"
+install -d -m1777 "$root"/{tmp,var/tmp}
+mount -o umask=0077 "$esp" "$root/boot/efi"
+
+stage 'Configuring system services'
+printf '%s\n' "$host" > "$root/etc/hostname"
+printf '127.0.0.1 localhost\n127.0.1.1 %s\n::1 localhost ip6-localhost ip6-loopback\n' "$host" > "$root/etc/hosts"
+printf 'UUID=%s / ext4 defaults 0 1\nUUID=%s /boot/efi vfat umask=0077 0 2\n' "$root_uuid" "$esp_uuid" > "$root/etc/fstab"
+printf 'LANG=C.UTF-8\n' > "$root/etc/locale.conf"
+printf 'KEYMAP=%s\n' "$layout" > "$root/etc/vconsole.conf"
+ln -sfn "/usr/share/zoneinfo/$zone" "$root/etc/localtime"
+: > "$root/etc/machine-id"
+rm -f "$root"/{var/lib/dbus/machine-id,var/lib/systemd/random-seed}
+rm -f "$root"/etc/systemd/system/getty@tty1.service.d/live-autologin.conf \
+      "$root"/usr/libexec/silen-live-getty "$root"/etc/tmpfiles.d/silen-home.conf \
+      "$root"/etc/sysusers.d/silen-audio.conf
+rm -f "$root"/usr/share/applications/silen-installer.desktop "$root"/usr/libexec/silen/install-system
+
+stage 'Creating the user account'
+chroot "$root" userdel silen
+chroot "$root" groupadd silen-admin
+groups=silen-admin
+for group in audio video render; do
+    if grep -q "^$group:" "$root/etc/group"; then groups+=",$group"; fi
+done
+# The live primary group may remain when the account is removed.
+if [[ $user == silen ]] && grep -q '^silen:' "$root/etc/group"; then
+    chroot "$root" groupdel silen
+fi
+chroot "$root" useradd -m -U -G "$groups" -s /usr/bin/bash "$user"
+printf '%s:%s\n' "$user" "$password" | chroot "$root" chpasswd
+unset password
+printf '%s\n' 'root ALL=(ALL:ALL) ALL' '%silen-admin ALL=(ALL:ALL) ALL' > "$root/etc/sudoers"
+chmod 0440 "$root/etc/sudoers"
+chroot "$root" visudo -c
+[[ $(stat -c '%u:%a' "$root/usr/bin/sudo") == 0:4755 ]] || die 'Installed sudo permissions are incorrect'
+sed -i "s/<policy user=\"silen\">/<policy user=\"$user\">/" "$root/usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf"
+
+stage 'Configuring authenticated COSMIC startup'
+session="$root/etc/profile.d/silen-cosmic.sh"
+[[ -s $session ]] || die 'Missing COSMIC session setup'
+sed -i "s/\$USER == silen/\$USER == $user/" "$session"
+
+stage 'Checking SPK and Firefox'
+cmp "$src/etc/spk/repository.toml" "$root/etc/spk/repository.toml"
+diff -qr "$src/var/lib/spk" "$root/var/lib/spk"
+grep -q '^x-scheme-handler/https=firefox.desktop;' "$root/etc/xdg/mimeapps.list"
+
+stage 'Generating initramfs'
+mount --rbind /dev "$root/dev"
+mount -t proc proc "$root/proc"
+mount -t sysfs -o ro,nosuid,nodev,noexec sysfs "$root/sys"
+args=(--force --no-hostonly --no-hostonly-cmdline --no-early-microcode)
+grub_args=
+if [[ $profile != standard ]]; then
+    args+=(--omit-drivers nouveau --add-drivers 'nvidia nvidia-modeset nvidia-drm nvidia-uvm')
+    grub_args='rd.driver.blacklist=nouveau modprobe.blacklist=nouveau'
+fi
+chroot "$root" dracut "${args[@]}" "/boot/initramfs-$release.img" "$release"
+[[ -s $root/boot/initramfs-$release.img ]] || die 'Dracut did not produce an initramfs'
+
+stage 'Installing GRUB'
+cat > "$root/boot/grub.cfg" <<GRUB
+set timeout=3
+menuentry 'Silen Linux' {
+    search --no-floppy --fs-uuid --set=root $root_uuid
+    linux /boot/vmlinuz-$release root=UUID=$root_uuid rw $grub_args
+    initrd /boot/initramfs-$release.img
+}
+GRUB
+install -d "$root/boot/efi/EFI/BOOT"
+"$grub/bin/grub-mkstandalone" --directory="$grub/lib/grub/x86_64-efi" --format=x86_64-efi \
+    --fonts='' --locales='' --modules='part_gpt fat ext2 search search_fs_uuid linux normal' \
+    --output="$root/boot/efi/EFI/BOOT/BOOTX64.EFI" "boot/grub/grub.cfg=$root/boot/grub.cfg"
+[[ -s $root/boot/efi/EFI/BOOT/BOOTX64.EFI ]] || die 'GRUB did not produce an EFI loader'
+
+stage 'Finalizing installation'
+sync
+umount -R "$root"
+umount "$src"
+stage 'Installation completed. Remove the installation medium and reboot.'

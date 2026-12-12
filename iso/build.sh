@@ -16,6 +16,9 @@ case "$profile" in
     nvidia-legacy) name=silen-linux-nvidia-legacy-x86_64.iso ;;
     *) die "unknown live profile $profile" ;;
 esac
+installer_mode="${SILEN_INSTALLER:-0}"
+[[ "$installer_mode" == 0 || "$installer_mode" == 1 ]] || die "invalid SILEN_INSTALLER mode"
+[[ "$installer_mode" == 0 ]] || name="${name%.iso}-installer.iso"
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer"
 [[ "$(realpath -m -- "$root")" == "$root" ]] || die "unsafe root filesystem path"
 [[ -f "$root/usr/lib/systemd/systemd" && -x "$root/usr/bin/bash" ]] ||
@@ -88,6 +91,12 @@ live_packages=("${release_packages[@]}")
 release_packages=()
 read_release_packages "$project/config/default-desktop.list"
 default_packages=("${release_packages[@]}")
+installer_packages=()
+if [[ "$installer_mode" == 1 ]]; then
+    release_packages=()
+    read_release_packages "$project/config/installer-packages.list"
+    installer_packages=("${release_packages[@]}")
+fi
 base_packages=()
 while read -r digest archive || [[ -n "$digest$archive" ]]; do
     [[ -z "$digest" && -z "$archive" ]] && continue
@@ -162,6 +171,9 @@ inputs="$( {
         "$project/config/default-desktop.list" "$project/config/mimeapps.list" "${default_packages[@]}" \
         "${live_packages[@]}" "${base_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}" "${nvidia_packages[@]}" \
         "$out/work/spk" "$project/iso/build.sh" "$project/config/fastfetch/"*
+    if [[ "$installer_mode" == 1 ]]; then
+        sha256sum "$project/installer/install-system" "$project/config/installer-packages.list" "${installer_packages[@]}"
+    fi
     sha256sum "$out/work/bootstrap/glibc-version"
     hash_tree -C "$work/grub"
     podman image inspect --format '{{.Id}}' "$image"
@@ -376,6 +388,15 @@ install -Dm644 "$project/config/repository.toml" "$scratch/root/etc/spk/reposito
 for package in "${default_packages[@]}"; do
     "$out/work/spk" --root "$scratch/root" get "$package"
 done
+if [[ "$installer_mode" == 1 ]]; then
+    for package in "${installer_packages[@]}"; do
+        archive="${package##*/}"
+        if ! "$out/work/spk" --root "$scratch/root" ls | grep -Fx "$(sed -E 's/^(.*)-([^-]+-[^-]+)-x86_64\.spk$/\1 \2/' <<< "$archive")" >/dev/null; then
+            "$out/work/spk" --root "$scratch/root" get "$package"
+        fi
+    done
+    install -Dm755 "$project/installer/install-system" "$scratch/root/usr/libexec/silen/install-system"
+fi
 install -Dm644 "$project/config/mimeapps.list" "$scratch/root/etc/xdg/mimeapps.list"
 printf '%s\n' "$profile" > "$scratch/root/usr/share/silen/live-profile"
 for package in "${nvidia_packages[@]}"; do
@@ -626,7 +647,7 @@ GRUB
 
 podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
     --userns=keep-id --user "$(id -u):$(id -g)" -v "$work:/work:Z" -w "/work/${scratch##*/}" \
-    "$image" bash -s -- "$jobs" "$name" "$profile" <<'BUILD'
+    "$image" bash -s -- "$jobs" "$name" "$profile" "$installer_mode" <<'BUILD'
 set -euo pipefail
 gzip -dc cd/boot/initramfs.img | cpio -it --quiet > initramfs.list
 if [[ "$3" != standard ]]; then
@@ -639,7 +660,17 @@ if [[ "$3" != standard ]]; then
     if grep '/nouveau.ko$' initramfs.list; then exit 1; fi
 fi
 mkdir -p cd/LiveOS
-mksquashfs root cd/LiveOS/squashfs.img -noappend -all-root -no-xattrs -comp zstd -processors "$1"
+xattrs=(-no-xattrs)
+if [[ "$4" == 1 ]]; then
+    xattrs=(-xattrs-exclude '^security[.]selinux$')
+fi
+mksquashfs root cd/LiveOS/squashfs.img -noappend -all-root "${xattrs[@]}" -comp zstd -processors "$1"
+if [[ "$4" == 1 ]]; then
+    sha256sum < cd/LiveOS/squashfs.img > cd/LiveOS/squashfs.sha256
+    install -Dm755 /work/grub/bin/grub-mkstandalone cd/installer/grub/bin/grub-mkstandalone
+    mkdir -p cd/installer/grub/lib/grub
+    cp -a /work/grub/lib/grub/x86_64-efi cd/installer/grub/lib/grub/
+fi
 /work/grub/bin/grub-mkstandalone --directory=/work/grub/lib/grub/x86_64-efi --format=x86_64-efi \
     --fonts='' --locales='' --modules='part_gpt part_msdos iso9660 search search_label serial linux normal' \
     --output=cd/efi/boot/bootx64.efi "boot/grub/grub.cfg=grub.cfg"
