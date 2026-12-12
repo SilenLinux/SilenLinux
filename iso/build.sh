@@ -61,21 +61,33 @@ while IFS= read -r archive || [[ -n "$archive" ]]; do
     desktop_packages+=("$out/packages/$archive")
 done < "$desktop"
 (("${#desktop_packages[@]}")) || die "desktop package list is empty"
-live_packages=()
-while read -r tag digest archive; do
-    [[ "$tag" =~ ^packages-[0-9.]+$ && "$digest" =~ ^[0-9a-f]{64}$ &&
-       "$archive" =~ ^[a-z0-9][a-z0-9+_.-]+-x86_64\.spk$ ]] || die "invalid live package"
-    package="$out/packages/$archive"
-    if [[ ! -f "$package" ]]; then
-        tmp="$(mktemp "$out/packages/live-XXXXXXXX")"
-        curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 -o "$tmp" \
-            "https://github.com/SilenLinux/packages/releases/download/$tag/$archive"
-        printf '%s  %s\n' "$digest" "$tmp" | sha256sum -c -
-        mv -T "$tmp" "$package"
-    fi
-    [[ ! -L "$package" && "$(sha256sum < "$package")" == "$digest  -" ]] || die "invalid $archive"
-    live_packages+=("$package")
-done < "$project/config/live-packages"
+read_release_packages() {
+    local list="$1" tag digest archive package tmp
+    while read -r tag digest archive || [[ -n "$tag$digest$archive" ]]; do
+        [[ -z "$tag$digest$archive" ]] && continue
+        [[ "$tag" =~ ^packages-[0-9.]+$ && "$digest" =~ ^[0-9a-f]{64}$ &&
+           "$archive" =~ ^[a-z0-9][a-z0-9+_.-]+-x86_64\.spk$ ]] || die "invalid package entry in $list"
+        package="$out/packages/$archive"
+        if [[ ! -f "$package" ]]; then
+            tmp="$(mktemp "$out/packages/live-XXXXXXXX")"
+            if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 -o "$tmp" \
+                "https://github.com/SilenLinux/packages/releases/download/$tag/$archive" ||
+                [[ "$(sha256sum < "$tmp")" != "$digest  -" ]]; then
+                unlink "$tmp"
+                die "failed to fetch verified package $archive"
+            fi
+            mv -T -- "$tmp" "$package"
+        fi
+        [[ ! -L "$package" && "$(sha256sum < "$package")" == "$digest  -" ]] || die "invalid $archive"
+        release_packages+=("$package")
+    done < "$list"
+}
+release_packages=()
+read_release_packages "$project/config/live-packages"
+live_packages=("${release_packages[@]}")
+release_packages=()
+read_release_packages "$project/config/default-desktop.list"
+default_packages=("${release_packages[@]}")
 base_packages=()
 while read -r digest archive || [[ -n "$digest$archive" ]]; do
     [[ -z "$digest" && -z "$archive" ]] && continue
@@ -147,6 +159,7 @@ hash_tree() {
 inputs="$( {
     hash_tree -C "$root"
     sha256sum "$project/config/repository.toml" "$project/config/live-packages" "$project/config/base-packages.list" \
+        "$project/config/default-desktop.list" "$project/config/mimeapps.list" "${default_packages[@]}" \
         "${live_packages[@]}" "${base_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}" "${nvidia_packages[@]}" \
         "$out/work/spk" "$project/iso/build.sh" "$project/config/fastfetch/"*
     sha256sum "$out/work/bootstrap/glibc-version"
@@ -360,6 +373,10 @@ MIGRATE
     { printf '%s\n' "$base_key"; sha256sum < "$scratch/base.tar"; } > "$scratch/base.sha256"
 fi
 install -Dm644 "$project/config/repository.toml" "$scratch/root/etc/spk/repository.toml"
+for package in "${default_packages[@]}"; do
+    "$out/work/spk" --root "$scratch/root" get "$package"
+done
+install -Dm644 "$project/config/mimeapps.list" "$scratch/root/etc/xdg/mimeapps.list"
 printf '%s\n' "$profile" > "$scratch/root/usr/share/silen/live-profile"
 for package in "${nvidia_packages[@]}"; do
     "$out/work/spk" --root "$scratch/root" get "$package"
