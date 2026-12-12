@@ -33,9 +33,16 @@ parser.add_argument("--profile", choices=("standard", "nvidia", "nvidia-legacy")
 parser.add_argument("--memory", type=int, default=2048, help="Guest memory in MiB")
 parser.add_argument("--hello-package", type=Path, help="Local GNU Hello SPK archive")
 parser.add_argument("--signed-repo", action="store_true", help="Test a signed HTTPS repository and dependency install")
+parser.add_argument("--panel-probe", action="store_true", help="Click through the default panel and dock at 1280x800")
+parser.add_argument("--settings-pages", action="store_true", help="Capture COSMIC settings pages for review")
+parser.add_argument("--public-repo", action="store_true", help="Install programs from the ISO's official signed repository")
 args = parser.parse_args()
 if args.signed_repo and not args.hello_package:
     parser.error("--signed-repo requires --hello-package")
+if args.panel_probe and not args.desktop:
+    parser.error("--panel-probe requires --desktop")
+if args.settings_pages and not args.desktop:
+    parser.error("--settings-pages requires --desktop")
 if args.memory < 1024:
     parser.error("--memory must be at least 1024 MiB")
 if args.audio_probe and not (args.graphics or args.desktop):
@@ -74,6 +81,11 @@ if args.graphics or args.desktop:
         "-audiodev", backend, "-device", "intel-hda",
         "-device", "hda-duplex,audiodev=audio",
     ]
+
+if args.panel_probe:
+    if not args.usb:
+        graphics.extend(["-device", "qemu-xhci"])
+    graphics.extend(["-device", "usb-tablet"])
 
 
 class PackageDownload(BaseHTTPRequestHandler):
@@ -225,6 +237,33 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             send(b"silen")
             expect(b"$ ")
 
+        def check(command, label, timeout=60):
+            send((command + f' && printf "SILEN_{label}_%s\\n" OK').encode())
+            expect(f"SILEN_{label}_OK".encode(), timeout=timeout)
+
+        def public_repository():
+            check(
+                'test -s /etc/spk/repository.toml && '
+                'grep -Fx \'url = "https://github.com/SilenLinux/packages/releases/latest/download/index.signed"\' '
+                '/etc/spk/repository.toml && sudo -n test ! -f /var/cache/spk/index.signed && '
+                'sudo -n test ! -d /var/cache/spk/packages && sudo -n spk sync && '
+                'spk ls -a && spk search neovim && spk info neovim && '
+                'sudo -n spk ls > /tmp/installed && '
+                '(for pkg in ncurses fastfetch vim nano tree; do grep "^$pkg " /tmp/installed || exit 1; done)',
+                "PUBLIC_INDEX", 100,
+            )
+            for package, binary in (("hello", "hello"), ("htop", "htop"), ("btop", "btop"),
+                                    ("neovim", "nvim"), ("ripgrep", "rg"), ("fzf", "fzf")):
+                check(f'sudo -n spk get {package} && {binary} --version && '
+                      f'sudo -n spk ls | grep "^{package} "',
+                      package.upper(), 180)
+            check(
+                'sudo -n spk rm hello && test ! -e /usr/bin/hello && sudo -n spk get hello && hello && '
+                '! sudo -n spk get hello && ! sudo -n spk get silen-missing-package && '
+                'sudo -n spk rm hello && ! sudo -n spk rm ncurses',
+                "PUBLIC_REMOVE",
+            )
+
         def wifi():
             send(
                 b'(set -e; busctl --system call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager '
@@ -285,6 +324,18 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                     monitor("human-monitor-command", **{"command-line": f"sendkey {key}"})
                     time.sleep(0.35)
 
+            def click(x, y):
+                monitor("input-send-event", events=[
+                    {"type": "abs", "data": {"axis": axis, "value": point * 32767 // size}}
+                    for axis, point, size in (("x", x, 1280), ("y", y, 800))
+                ])
+                time.sleep(0.7)
+                for down in (True, False):
+                    monitor("input-send-event", events=[
+                        {"type": "btn", "data": {"button": "left", "down": down}}
+                    ])
+                    time.sleep(0.2)
+
             def screenshot(label):
                 image_path = out / "logs" / f"live{variant}-{label}.ppm"
                 try:
@@ -309,6 +360,8 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 with connection.makefile("rwb", buffering=0) as stream:
                     receive()
                     monitor("qmp_capabilities")
+                    check('systemctl --user is-active systemd-tmpfiles-setup.service && '
+                          'test -d "$HOME/.local/share"', "USER_DATA")
                     keys(("ctrl-alt-f2",))
                     time.sleep(1)
                     keys((*"silen", "ret"))
@@ -320,6 +373,7 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                     expect(b"SILEN_TUI_OK", timeout=25)
                     time.sleep(1)
                     screenshot("nmtui")
+                    time.sleep(1)
                     keys(("esc",))
                     time.sleep(1)
                     keys((*"exit", "ret"))
@@ -336,7 +390,7 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         b'if pgrep -u 1000 -x cosmic-comp >/dev/null && '
                         b'pgrep -u 1000 -x cosmic-panel >/dev/null && '
                         b'pgrep -u 1000 -x cosmic-session >/dev/null && '
-                        b'pgrep -u 1000 -x cosmic-settings >/dev/null && '
+                        b'pgrep -u 1000 -f "^(/usr/bin/)?cosmic-settings-daemon( |$)" >/dev/null && '
                         b'pgrep -u 1000 -x cosmic-bg >/dev/null && '
                         b'pgrep -u 1000 -x cosmic-notifica >/dev/null && '
                         b'pgrep -u 1000 -f "^(/usr/bin/)?cosmic-applet-network" >/dev/null && '
@@ -351,7 +405,7 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         b'sleep 1; done'
                     )
                     try:
-                        expect(b"SILEN_DESKTOP_OK", timeout=110)
+                        expect(b"SILEN_DESKTOP_OK", timeout=180)
                     except RuntimeError:
                         send(
                             b'tail -n 50 "$XDG_RUNTIME_DIR/cosmic.log"; loginctl --no-pager list-sessions; '
@@ -387,6 +441,51 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         b'printf "SILEN_GRAPHICS_JOURNAL_%s\\n" END'
                     )
                     expect(b"SILEN_GRAPHICS_JOURNAL_END", timeout=30)
+                    send(b'pgrep -a -u 1000 -f "cosmic-|portal"; cat "$XDG_RUNTIME_DIR/cosmic.log" | tail -30')
+                    time.sleep(4)
+                    check(
+                        '(for app in cosmic-app-list cosmic-panel-button cosmic-applet-time cosmic-applet-audio '
+                        'cosmic-applet-network cosmic-applet-notifications cosmic-applet-power cosmic-applet-status-area; '
+                        'do pgrep -u 1000 -f "^(/usr/bin/)?$app( |$)" || exit 1; done) && '
+                        'nmcli -t -f TYPE,STATE device | grep "^ethernet:connected" && '
+                        'wpctl set-volume @DEFAULT_AUDIO_SINK@ 42% && '
+                        '(for i in {1..15}; do volume=$(wpctl get-volume @DEFAULT_AUDIO_SINK@) || exit 1; '
+                        'echo "$volume"; test "$volume" = "Volume: 0.42" && exit 0; sleep 1; done; exit 1) && '
+                        'busctl --user --no-pager introspect org.freedesktop.portal.Desktop '
+                        '/org/freedesktop/portal/desktop | grep org.freedesktop.portal.FileChooser',
+                        "PANEL",
+                    )
+                    check(
+                        'gio mime inode/directory | grep -F com.system76.CosmicFiles.desktop && '
+                        'gio mime text/plain | grep -F com.system76.CosmicEdit.desktop && '
+                        'touch "$HOME/silen-trash-test" && gio trash "$HOME/silen-trash-test" && '
+                        'test ! -e "$HOME/silen-trash-test" && '
+                        'test -f "$HOME/.local/share/Trash/files/silen-trash-test" && '
+                        '(for i in {1..20}; do gio list trash:/// > /tmp/trash-list; '
+                        'grep -Fx silen-trash-test /tmp/trash-list && exit 0; sleep 1; done; '
+                        'gio trash --list; systemctl --user status gvfs-daemon --no-pager; exit 1) && '
+                        'pgrep -u 1000 -f "^/usr/libexec/xdg-desktop-portal-cosmic" && '
+                        'pgrep -u 1000 -x cosmic-osd',
+                        "INTEGRATION",
+                    )
+                    time.sleep(3)
+                    screenshot("panel")
+                    if args.panel_probe:
+                        for label, x in (("clock", 640), ("sound", 1156), ("network", 1190),
+                                         ("notifications", 1225), ("power", 1260)):
+                            click(x, 15)
+                            time.sleep(7)
+                            screenshot(label)
+                            time.sleep(1)
+                            click(300, 600)
+                            time.sleep(2)
+                        click(640, 764)
+                        time.sleep(10)
+                        check('pgrep -a -u 1000 -f "^(/usr/bin/)?cosmic-files( |$)"', "DOCK")
+                        screenshot("dock-files")
+                        time.sleep(1)
+                        keys(("alt-f4",))
+                        time.sleep(3)
                     send(
                         b'export WAYLAND_DISPLAY="$(systemctl --user show-environment | sed -n s/^WAYLAND_DISPLAY=//p)"; '
                         b'/usr/bin/cosmic-term --no-daemon -w "$HOME" -e /usr/bin/bash -c '
@@ -413,11 +512,23 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         failure_screenshot("terminal-failure")
                         raise
                     screenshot("terminal")
+                    check(
+                        'cosmic-randr list --kdl | grep -E \'^output ".+" enabled=#true\' && '
+                        'mkdir -p /tmp/desktop-entries && '
+                        'cp /usr/share/applications/com.system76.CosmicEdit.desktop /tmp/desktop-entries/ && '
+                        'update-desktop-database /tmp/desktop-entries && '
+                        'grep "^text/plain=.*CosmicEdit" /tmp/desktop-entries/mimeinfo.cache',
+                        "SETTINGS_HELPERS",
+                    )
                     keys(("f11",))
-                    time.sleep(2)
+                    time.sleep(6)
                     keys((*"nmtui", "ret"))
                     send(b'for i in {1..15}; do if ps -u silen -o tty=,comm= | grep -E "pts/[0-9]+ +nmtui$"; then printf "SILEN_GUI_TUI_%s\\n" OK; break; fi; sleep 1; done')
-                    expect(b"SILEN_GUI_TUI_OK", timeout=25)
+                    try:
+                        expect(b"SILEN_GUI_TUI_OK", timeout=25)
+                    except RuntimeError:
+                        failure_screenshot("terminal-nmtui-failure")
+                        raise
                     time.sleep(3)
                     screenshot("terminal-nmtui")
                     keys(("esc", "f11"))
@@ -432,6 +543,38 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                     time.sleep(3)
                     screenshot("launcher")
                     keys(("esc",))
+                    time.sleep(2)
+                    for key, app in (("meta_l-a", "cosmic-app-library"), ("meta_l-w", "cosmic-workspaces")):
+                        keys((key,))
+                        time.sleep(6)
+                        check(f'pgrep -a -u 1000 -f "^(/usr/bin/)?{app}( |$)"', app[7:].upper().replace("-", "_"))
+                        screenshot(app)
+                        time.sleep(1)
+                        keys(("esc",))
+                        time.sleep(2)
+                    for app in ("cosmic-files", "cosmic-edit", "cosmic-settings"):
+                        send(f'{app} >/tmp/{app}.log 2>&1 &'.encode())
+                        time.sleep(9)
+                        check(f'tail -20 /tmp/{app}.log && pgrep -a -u 1000 -f "^(/usr/bin/)?{app}( |$)"', app[7:].upper())
+                        screenshot(app)
+                        time.sleep(1)
+                    if args.settings_pages:
+                        check(
+                            'cosmic-settings appearance export /tmp/current.ron && '
+                            'test -s /tmp/current.ron && cosmic-settings appearance import /tmp/current.ron',
+                            "THEME",
+                        )
+                        for page in ("appearance", "displays", "desktop", "dock", "panel", "workspaces",
+                                     "keyboard", "mouse", "touchpad", "network", "sound", "power",
+                                     "bluetooth", "date-time", "accessibility", "about"):
+                            check(f'cosmic-settings {page} && pgrep -u 1000 -f "^(/usr/bin/)?cosmic-settings( |$)"',
+                                  "PAGE_" + page.upper().replace("-", "_"))
+                            time.sleep(7 if page == "displays" else 4)
+                            screenshot(f"settings-{page}")
+                            time.sleep(1)
+                    keys(("alt-tab",))
+                    time.sleep(4)
+                    screenshot("switch")
                     if args.x11_probe:
                         url = f"http://10.0.2.2:{download.server_port}/x11-probe"
                         send(
@@ -593,6 +736,8 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 b'sleep 1; done'
             )
             expect(b"SILEN_DNS_OK", timeout=60)
+            if args.public_repo:
+                public_repository()
             if args.hello_package:
                 send(
                     b'ip -4 address show scope global | grep -q "10.0.2.15/" && '
@@ -603,6 +748,9 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 )
                 expect(b"SILEN_HTTPS_OK", timeout=70)
                 if args.signed_repo:
+                    if args.public_repo:
+                        check("sudo -n mv /var/cache/spk /var/cache/spk-public && "
+                              "sudo -n mv /etc/spk/repository.toml /etc/spk/public.toml", "SAVE_REPO")
                     command = (
                         f"echo {base64.b64encode(cert).decode()} | base64 -d > /tmp/repo-cert.pem && "
                         f"echo {base64.b64encode(config).decode()} | base64 -d > /tmp/repository.toml && "
@@ -617,6 +765,11 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                     )
                     send(command.encode())
                     expect(b"SILEN_PACKAGE_OK", timeout=60)
+                    if args.public_repo:
+                        check("sudo -n mv /var/cache/spk /var/cache/spk-fixture && "
+                              "sudo -n mv /var/cache/spk-public /var/cache/spk && "
+                              "sudo -n mv /etc/spk/public.toml /etc/spk/repository.toml && "
+                              "mv ~/.cache/spk ~/.cache/spk-fixture && spk info neovim", "RESTORE_REPO")
                 else:
                     url = f"http://10.0.2.2:{download.server_port}/hello.spk"
                     package_path = quote(f"/tmp/{args.hello_package.name}")
@@ -660,6 +813,8 @@ if args.desktop:
     print("COSMIC started its panel and Wayland session. A virtual ALSA playback device was available through PipeWire.")
     print("The COSMIC terminal accepted a command typed through the virtual keyboard.")
     print("COSMIC logged out through its session service.")
+if args.public_repo:
+    print("The official signed index and six package-name installs passed.")
 if args.x11_probe:
     print("The XWayland test program mapped a window inside COSMIC.")
 if args.signed_repo:

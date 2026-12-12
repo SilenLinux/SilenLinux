@@ -31,13 +31,20 @@ SHA-256 before adding any profile-specific files. The standard image
 is `silen-linux-x86_64.iso`. The NVIDIA images add `-nvidia` or `-nvidia-legacy` before `-x86_64.iso`.
 Each image has a SHA-256 sidecar.
 
-The desktop preview currently uses a local package selection in
-`out/packages/desktop.list`. A fresh checkout builds the console
-base until the COSMIC package set is available. The NVIDIA targets
-require that package set. Include pop-launcher before cosmic-launcher
-and cosmic-applet-network after cosmic-panel in the list. The network
-applet uses the upstream cosmic-applets binary as cosmic-applet-network,
-its desktop entry, icon and D-Bus secret agent policy.
+Stage the desktop archives listed in `config/desktop.list` under
+`out/packages/`. A local `out/packages/desktop.list` overrides the selection.
+Without a list override or a staged cosmic-panel archive, the standard
+target builds a console image and the NVIDIA targets stop. Desktop assembly uses
+`update-mime-database` and `update-desktop-database` from shared-mime-info
+and desktop-file-utils on the build host.
+
+Use the full cosmic-applets package. It provides the network agent,
+panel buttons and dock application list. Panel defaults and favorites
+live under `/usr/share/cosmic`. User settings take precedence.
+
+All profiles use `config/repository.toml` for the official signed index.
+The build fetches missing archives pinned in `config/live-packages` and
+checks their SHA-256 digests before installing them through SPK.
 
 The graphics packages use the independent Silen toolchain. The NVIDIA
 userspace libraries come from the vendor.
@@ -75,12 +82,19 @@ Use `--usb` to test the same image as an emulated USB drive. Add
 `--hello-package PATH` with a self-contained GNU Hello SPK archive
 to check DHCP, HTTPS and the live package install and removal. Add
 `--signed-repo` with OpenSSL available to test a temporary signed
-repository and dependency installation. Boot logs are saved under
+repository and dependency installation. Add `--public-repo` to test the
+official index, unprivileged queries and six package installs over HTTPS.
+Use at least `--memory 4096` for the full desktop run. Logs are saved under
 `out/logs/`.
 
 Use `--graphics` to attach virtual DRM and HDA devices and check that
 the running kernel detects them. Use `--desktop --virgl` to check
-COSMIC and Terminal with a QEMU GTK display that supports OpenGL.
+COSMIC, the portal, Files, Edit, Settings and Terminal with a QEMU GTK
+display that supports OpenGL. Add `--settings-pages` for screenshots of
+the settings pages. Use `--panel-probe` only with a 1280x800 guest at
+scale 1 and the live panel defaults. It clicks the menus and launches
+Files from the dock. Check the screenshots visually. If virgl reports
+no surface, capture the private VM display separately.
 The desktop test also creates two simulated radios in the guest, scans
 for a temporary WPA network and connects to it. Use `--audio-probe` with
 a Silen PipeWire tone generator to check recorded HDA audio.

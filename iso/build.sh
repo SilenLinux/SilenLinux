@@ -47,6 +47,9 @@ exec 9>"$work/lock"
 flock 9
 [[ "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || die "rootless Podman is required"
 desktop="$out/packages/desktop.list"
+if [[ ! -e "$desktop" ]] && compgen -G "$out/packages/cosmic-panel-*.spk" >/dev/null; then
+    desktop="$project/config/desktop.list"
+fi
 desktop_packages=()
 if [[ -f "$desktop" ]]; then
     [[ "$(realpath -m -- "$desktop")" == "$desktop" ]] || die "unsafe desktop package list path"
@@ -59,6 +62,21 @@ if [[ -f "$desktop" ]]; then
     done < "$desktop"
     (("${#desktop_packages[@]}")) || die "desktop package list is empty"
 fi
+live_packages=()
+while read -r tag digest archive; do
+    [[ "$tag" =~ ^packages-[0-9.]+$ && "$digest" =~ ^[0-9a-f]{64}$ &&
+       "$archive" =~ ^[a-z0-9][a-z0-9+_.-]+-x86_64\.spk$ ]] || die "invalid live package"
+    package="$out/packages/$archive"
+    if [[ ! -f "$package" ]]; then
+        tmp="$(mktemp "$out/packages/live-XXXXXXXX")"
+        curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 -o "$tmp" \
+            "https://github.com/SilenLinux/packages/releases/download/$tag/$archive"
+        printf '%s  %s\n' "$digest" "$tmp" | sha256sum -c -
+        mv -T "$tmp" "$package"
+    fi
+    [[ ! -L "$package" && "$(sha256sum < "$package")" == "$digest  -" ]] || die "invalid $archive"
+    live_packages+=("$package")
+done < "$project/config/live-packages"
 nvidia_packages=()
 if [[ "$profile" != standard ]]; then
     (("${#desktop_packages[@]}")) || die "build the shared COSMIC packages before the $profile image"
@@ -118,7 +136,7 @@ hash_tree() {
 }
 inputs="$( {
     hash_tree -C "$root"
-    sha256sum "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}" "${nvidia_packages[@]}" \
+    sha256sum "$project/config/repository.toml" "$project/config/live-packages" "${live_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}" "${nvidia_packages[@]}" \
         "$out/work/spk" "$project/iso/build.sh" "$project/config/fastfetch/"*
     sha256sum "$out/work/bootstrap/glibc-version"
     hash_tree -C "$work/grub"
@@ -255,7 +273,7 @@ META
     pack_base_library libffi 3.8.3 libffi.so.8 gz MIT LICENSE https://sourceware.org/libffi/
     pack_base_library expat 2.11.0 libexpat.so.1 xz MIT COPYING https://libexpat.github.io/
 fi
-common=("$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}")
+common=("${live_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}")
 base="$out/cache/live-base.tar"
 base_key="$( {
     hash_tree -C "$scratch/root"
@@ -269,6 +287,29 @@ if [[ -f "$base" && ! -L "$base" && -f "$base.sha256" && ! -L "$base.sha256" &&
     mkdir "$scratch/root"
     tar -xpf "$base" -C "$scratch/root"
 else
+    # Move only bootstrap copies covered by pinned archives, inside the disposable staging root.
+    for package in "${live_packages[@]}"; do
+        "$out/work/spk" verify "$package"
+        tar --zstd -tf "$package" >> "$scratch/live-files"
+    done
+    python3 - "$scratch" <<'MIGRATE'
+from pathlib import Path
+import sys
+
+stage = Path(sys.argv[1])
+root = stage / "root"
+for entry in (stage / "live-files").read_text().splitlines():
+    if not entry.startswith("root/usr/"):
+        continue
+    path = stage / entry
+    if not (path.is_symlink() or path.is_file()):
+        continue
+    if path.parent.resolve() != path.parent or ".." in path.parts:
+        raise SystemExit(f"unsafe bootstrap path {path}")
+    backup = stage / "bootstrap-files" / path.relative_to(root)
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    path.rename(backup)
+MIGRATE
     for package in "${common[@]}"; do
         "$out/work/spk" --root "$scratch/root" get "$package"
     done
@@ -276,6 +317,7 @@ else
     chmod 600 "$scratch/base.tar"
     { printf '%s\n' "$base_key"; sha256sum < "$scratch/base.tar"; } > "$scratch/base.sha256"
 fi
+install -Dm644 "$project/config/repository.toml" "$scratch/root/etc/spk/repository.toml"
 printf '%s\n' "$profile" > "$scratch/root/usr/share/silen/live-profile"
 for package in "${nvidia_packages[@]}"; do
     "$out/work/spk" --root "$scratch/root" get "$package"
@@ -283,9 +325,41 @@ done
 if (("${#desktop_packages[@]}")); then
     for program in start-cosmic cosmic-session cosmic-comp cosmic-settings-daemon cosmic-panel \
         cosmic-notifications cosmic-bg cosmic-launcher pop-launcher cosmic-term cosmic-applet-network \
-        Xwayland pipewire wireplumber wpctl; do
+        cosmic-app-list cosmic-applets cosmic-app-library cosmic-workspaces cosmic-osd \
+        cosmic-files cosmic-files-applet cosmic-settings cosmic-randr update-desktop-database cosmic-edit Xwayland pipewire wireplumber wpctl; do
         [[ -x "$scratch/root/usr/bin/$program" ]] || die "desktop packages are missing $program"
     done
+    for id in $(grep -hoE 'com\.system76\.[A-Za-z0-9]+' "$scratch/root"/usr/share/cosmic/com.system76.CosmicPanel.{Panel,Dock}/v1/plugins_* | sort -u); do
+        entry="$scratch/root/usr/share/applications/$id.desktop"
+        [[ -s "$entry" ]] || die "missing COSMIC panel entry $id"
+        program="$(awk -F'[= ]' '/^Exec=/ {print $2; exit}' "$entry")"
+        [[ -n "$program" && -x "$scratch/root/usr/bin/$program" ]] || die "missing applet $program"
+    done
+    # COSMIC looks up the whole defaults directory through XDG_DATA_DIRS.
+    panel=cosmic/com.system76.CosmicPanel.Panel
+    defaults="$scratch/root/usr/local/share/$panel"
+    install -d "$defaults"
+    cp -a "$scratch/root/usr/share/$panel/v1" "$defaults/"
+    wings="$defaults/v1/plugins_wings"
+    if [[ ! -x "$scratch/root/usr/libexec/bluetooth/bluetoothd" && ! -x "$scratch/root/usr/lib/bluetooth/bluetoothd" ]]; then
+        sed -i 's/"com.system76.CosmicAppletBluetooth", *//g' "$wings"
+    fi
+    if [[ ! -x "$scratch/root/usr/libexec/upowerd" ]]; then
+        sed -i 's/"com.system76.CosmicAppletBattery", *//g' "$wings"
+    fi
+    XDG_DATA_DIRS="$scratch/root/usr/share" update-mime-database "$scratch/root/usr/share/mime"
+    update-desktop-database "$scratch/root/usr/share/applications"
+    podman run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
+        -v "$scratch/root/usr/share/glib-2.0/schemas:/usr/share/glib-2.0/schemas:rw,z" \
+        -v "$scratch/root/usr/lib/gio/modules:/usr/lib/gio/modules:rw,z" --rootfs "$scratch/root:O" \
+        /usr/bin/bash -ec 'glib-compile-schemas --strict /usr/share/glib-2.0/schemas
+            gio-querymodules /usr/lib/gio/modules
+            grep -q libgvfsdbus /usr/lib/gio/modules/giomodule.cache'
+    # GVfs watches the user data directory before the first Trash folder exists.
+    install -d "$scratch/root/usr/share/user-tmpfiles.d" "$scratch/root/etc/systemd/user/basic.target.wants"
+    printf '%s\n' 'd %h/.local/share :0700 - - -' > "$scratch/root/usr/share/user-tmpfiles.d/silen-desktop.conf"
+    ln -s /usr/lib/systemd/user/systemd-tmpfiles-setup.service \
+        "$scratch/root/etc/systemd/user/basic.target.wants/systemd-tmpfiles-setup.service"
     # Without polkit, restrict NetworkManager calls on the system bus to root and the live user.
     policy="$scratch/root/usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf"
     [[ $(grep -c '<policy context="default">' "$policy") == 1 ]] || die "unexpected NetworkManager policy"
@@ -415,6 +489,8 @@ for fw in rtw88/rtw8822c{,_wow}_fw.bin mt7662.bin mediatek/mt7927/WIFI_RAM_CODE_
 done
 (( $3 )) || exit 0
 libraries=(/usr/bin/{cosmic-comp,cosmic-applet-network,cosmic-term,Xwayland,pop-launcher}
+    /usr/bin/{cosmic-settings,cosmic-randr,update-desktop-database,cosmic-edit,cosmic-files,cosmic-osd,cosmic-workspaces,cosmic-app-library}
+    /usr/libexec/{xdg-desktop-portal,xdg-desktop-portal-cosmic,gvfsd,gvfsd-trash}
     /usr/lib/lib{EGL,EGL_mesa,gbm,GLX,vulkan}.so.* /usr/lib/gbm/dri_gbm.so
     /usr/lib/dri/{iris,radeonsi,nouveau,virtio_gpu}_dri.so /usr/lib/libvulkan_{intel,radeon}.so)
 if [[ "$2" == standard ]]; then
