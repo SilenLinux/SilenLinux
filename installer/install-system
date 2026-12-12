@@ -157,7 +157,7 @@ mount -o nosuid,nodev "$system" "$root"
 
 stage 'Extracting the complete Silen system'
 extract_system "$src" "$root"
-install -d -m755 "$root"/{dev,proc,sys,run,home,var/log,boot/efi} "$root/etc/NetworkManager/system-connections"
+install -d -m755 "$root"/{dev,proc,sys,run,home,var/log,var/mail,var/spool/mail,boot/efi} "$root/etc/NetworkManager/system-connections"
 chmod 700 "$root/etc/NetworkManager/system-connections"
 install -d -m1777 "$root"/{tmp,var/tmp}
 mount -o umask=0077 "$esp" "$root/boot/efi"
@@ -188,7 +188,7 @@ if [[ $user == silen ]] && grep -q '^silen:' "$root/etc/group"; then
     chroot "$root" groupdel silen
 fi
 chroot "$root" useradd -m -U -G "$groups" -s /usr/bin/bash "$user"
-printf '%s:%s\n' "$user" "$password" | chroot "$root" chpasswd
+printf '%s:%s\n' "$user" "$password" | chroot "$root" chpasswd -c SHA512
 unset password
 printf '%s\n' 'root ALL=(ALL:ALL) ALL' '%silen-admin ALL=(ALL:ALL) ALL' > "$root/etc/sudoers"
 chmod 0440 "$root/etc/sudoers"
