@@ -76,6 +76,18 @@ while read -r tag digest archive; do
     [[ ! -L "$package" && "$(sha256sum < "$package")" == "$digest  -" ]] || die "invalid $archive"
     live_packages+=("$package")
 done < "$project/config/live-packages"
+base_packages=()
+while read -r digest archive || [[ -n "$digest$archive" ]]; do
+    [[ -z "$digest" && -z "$archive" ]] && continue
+    [[ "$digest" =~ ^[0-9a-f]{64}$ &&
+       "$archive" =~ ^[a-z0-9][a-z0-9+_.-]+-x86_64\.spk$ ]] || die "invalid base package entry"
+    package="$out/packages/$archive"
+    [[ -f "$package" && ! -L "$package" &&
+       "$(sha256sum < "$package")" == "$digest  -" ]] || die "invalid base package $archive"
+    "$out/work/spk" verify "$package" || die "invalid base package $archive"
+    base_packages+=("$package")
+done < "$project/config/base-packages.list"
+(("${#base_packages[@]}")) || die "base package list is empty"
 nvidia_packages=()
 if [[ "$profile" != standard ]]; then
     userspace="$("$project/bootstrap/nvidia.sh" "$profile" filename)"
@@ -134,7 +146,8 @@ hash_tree() {
 }
 inputs="$( {
     hash_tree -C "$root"
-    sha256sum "$project/config/repository.toml" "$project/config/live-packages" "${live_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}" "${nvidia_packages[@]}" \
+    sha256sum "$project/config/repository.toml" "$project/config/live-packages" "$project/config/base-packages.list" \
+        "${live_packages[@]}" "${base_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}" "${nvidia_packages[@]}" \
         "$out/work/spk" "$project/iso/build.sh" "$project/config/fastfetch/"*
     sha256sum "$out/work/bootstrap/glibc-version"
     hash_tree -C "$work/grub"
@@ -158,33 +171,6 @@ for dir in boot root usr/bin usr/share/silen etc/xdg/fastfetch etc/systemd/syste
     [[ "$(realpath -m -- "$scratch/root/$dir")" == "$scratch/root/$dir" ]] ||
         die "unexpected symlink in target path $dir"
 done
-install -Dm755 "$out/work/spk" "$scratch/root/usr/bin/spk"
-install -Dm644 "$project/config/fastfetch/config.jsonc" "$scratch/root/etc/xdg/fastfetch/config.jsonc"
-install -Dm644 "$project/config/fastfetch/fastfetch.txt" "$scratch/root/usr/share/silen/fastfetch.txt"
-install -d "$scratch/root/etc/systemd/system/getty.target.wants"
-ln -sfn ../../../usr/lib/systemd/system/multi-user.target "$scratch/root/etc/systemd/system/default.target"
-ln -sfn ../../../../usr/lib/systemd/system/getty@.service \
-    "$scratch/root/etc/systemd/system/getty.target.wants/getty@tty1.service"
-chmod 0700 "$scratch/root/root"
-printf 'silen\n' > "$scratch/hostname"
-printf 'Silen Linux\n\n' > "$scratch/issue"
-install -m644 "$scratch/hostname" "$scratch/issue" "$scratch/root/etc/"
-printf '127.0.0.1 localhost\n127.0.1.1 silen\n::1 localhost ip6-localhost ip6-loopback\n' > "$scratch/root/etc/hosts"
-printf '%s\n' 'C /home/silen/.bashrc - silen silen - /etc/skel/.bashrc' \
-    >> "$scratch/root/etc/tmpfiles.d/silen-home.conf"
-live_password='$6$silen-live$SffMO8bL4lqWH6Z0KEd9gpFGPhsSDyWID5dWcUhovL0OzlthaPQbevEObjtMPPLS6mpYX2fHitCQsRs4Y9I1v.'
-awk -F: -v OFS=: -v hash="$live_password" '$1 == "silen" {$2 = hash; $3 = ""; $5 = ""} {print}' \
-    "$scratch/root/etc/shadow" > "$scratch/shadow"
-install -m600 "$scratch/shadow" "$scratch/root/etc/shadow"
-[[ -f "$scratch/root/usr/bin/sudo" && ! -L "$scratch/root/usr/bin/sudo" ]] ||
-    die "the independent root does not contain sudo"
-printf '%s\n' 'root ALL=(ALL) ALL' 'silen ALL=(ALL) NOPASSWD: ALL' > "$scratch/sudoers"
-install -m440 "$scratch/sudoers" "$scratch/root/etc/sudoers"
-chmod 4755 "$scratch/root/usr/bin/sudo"
-for tool in halt poweroff reboot; do
-    ln -sfn systemctl "$scratch/root/usr/bin/$tool"
-done
-
 pack_runtime() {
     local name="$1" version="$2" payload="$3" metadata="$4"
     local archive="$name-$version-1-x86_64.spk" key package stamp
@@ -249,7 +235,6 @@ printf '%s\n' 'LANG=C.UTF-8' > "$scratch/root/etc/locale.conf"
 sed -i '/^session required pam_systemd.so/i session required pam_env.so envfile=/etc/locale.conf' \
     "$scratch/root/etc/pam.d/login"
 
-if (("${#desktop_packages[@]}")); then
     pack_base_library() {
         local name="$1" version="$2" soname="$3" extension="$4" license="$5" license_file="$6" url="$7"
         local payload="$scratch/$name" library="$scratch/root/usr/lib/$soname"
@@ -273,12 +258,67 @@ META
     pack_base_library zlib 1.3.1 libz.so.1 gz Zlib LICENSE https://zlib.net/
     pack_base_library libffi 3.8.3 libffi.so.8 gz MIT LICENSE https://sourceware.org/libffi/
     pack_base_library expat 2.11.0 libexpat.so.1 xz MIT COPYING https://libexpat.github.io/
-fi
+# Base packages own the previously unmanaged bootstrap files.
+for package in "${base_packages[@]}"; do
+    tar --zstd -tf "$package" >> "$scratch/base-files"
+done
+python3 - "$scratch" <<'MIGRATE_BASE'
+from pathlib import Path
+import sys
+
+stage = Path(sys.argv[1])
+root = stage / "root"
+for entry in (stage / "base-files").read_text().splitlines():
+    if not entry.startswith("root/"):
+        continue
+    path = stage / entry
+    if not (path.is_symlink() or path.is_file()):
+        continue
+    if path.parent.resolve() != path.parent or ".." in path.parts:
+        raise SystemExit(f"unsafe base path {path}")
+    backup = stage / "base-bootstrap-files" / path.relative_to(root)
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    path.rename(backup)
+MIGRATE_BASE
+for package in "${base_packages[@]}"; do
+    "$out/work/spk" --root "$scratch/root" get "$package"
+done
+for file in chage chfn chsh gpasswd newgidmap newgrp newuidmap passwd su; do
+    chmod 4755 "$scratch/root/usr/bin/$file"
+done
+chmod 4755 "$scratch/root/usr/bin/sudo"
+
+install -Dm755 "$out/work/spk" "$scratch/root/usr/bin/spk"
+install -Dm644 "$project/config/fastfetch/config.jsonc" "$scratch/root/etc/xdg/fastfetch/config.jsonc"
+install -Dm644 "$project/config/fastfetch/fastfetch.txt" "$scratch/root/usr/share/silen/fastfetch.txt"
+install -d "$scratch/root/etc/systemd/system/getty.target.wants"
+ln -sfn ../../../usr/lib/systemd/system/multi-user.target "$scratch/root/etc/systemd/system/default.target"
+ln -sfn ../../../../usr/lib/systemd/system/getty@.service \
+    "$scratch/root/etc/systemd/system/getty.target.wants/getty@tty1.service"
+chmod 0700 "$scratch/root/root"
+printf 'silen\n' > "$scratch/hostname"
+printf 'Silen Linux\n\n' > "$scratch/issue"
+install -m644 "$scratch/hostname" "$scratch/issue" "$scratch/root/etc/"
+printf '127.0.0.1 localhost\n127.0.1.1 silen\n::1 localhost ip6-localhost ip6-loopback\n' > "$scratch/root/etc/hosts"
+printf '%s\n' 'C /home/silen/.bashrc - silen silen - /etc/skel/.bashrc' \
+    >> "$scratch/root/etc/tmpfiles.d/silen-home.conf"
+live_password='$6$silen-live$SffMO8bL4lqWH6Z0KEd9gpFGPhsSDyWID5dWcUhovL0OzlthaPQbevEObjtMPPLS6mpYX2fHitCQsRs4Y9I1v.'
+awk -F: -v OFS=: -v hash="$live_password" '$1 == "silen" {$2 = hash; $3 = ""; $5 = ""} {print}' \
+    "$scratch/root/etc/shadow" > "$scratch/shadow"
+install -m600 "$scratch/shadow" "$scratch/root/etc/shadow"
+[[ -f "$scratch/root/usr/bin/sudo" && ! -L "$scratch/root/usr/bin/sudo" ]] ||
+    die "the independent root does not contain sudo"
+printf '%s\n' 'root ALL=(ALL) ALL' 'silen ALL=(ALL) NOPASSWD: ALL' > "$scratch/sudoers"
+install -m440 "$scratch/sudoers" "$scratch/root/etc/sudoers"
+chmod 4755 "$scratch/root/usr/bin/sudo"
+for tool in halt poweroff reboot; do
+    ln -sfn systemctl "$scratch/root/usr/bin/$tool"
+done
 common=("${live_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}")
 base="$out/cache/live-base.tar"
 base_key="$( {
     hash_tree --exclude=./usr/bin/spk -C "$scratch/root"
-    sha256sum "${common[@]}"
+    sha256sum "${base_packages[@]}" "${common[@]}"
 } | sha256sum | cut -d' ' -f1)"
 if [[ -f "$base" && ! -L "$base" && -f "$base.sha256" && ! -L "$base.sha256" &&
       "$(head -n1 "$base.sha256")" == "$base_key" &&
