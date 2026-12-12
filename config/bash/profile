@@ -1,0 +1,8 @@
+if [ -n "${BASH_VERSION:-}" ] && [ -r /etc/bash.bashrc ]; then
+    . /etc/bash.bashrc
+fi
+
+for profile in /etc/profile.d/*.sh; do
+    [ ! -r "$profile" ] || . "$profile"
+done
+unset profile

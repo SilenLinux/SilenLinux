@@ -224,6 +224,10 @@ for dir in bin lib libexec share; do
 done
 cp -a -- "$work/sysroot/usr/sbin/." "$runtime/root/usr/bin/"
 cp -a -- "$work/sysroot/etc/." "$runtime/root/etc/"
+install -Dm644 "$project/config/bash/profile" "$runtime/root/etc/profile"
+install -Dm644 "$project/config/bash/bash.bashrc" "$runtime/root/etc/bash.bashrc"
+install -Dm644 "$project/config/bash/bashrc" "$runtime/root/etc/skel/.bashrc"
+install -m644 "$project/config/bash/bashrc" "$runtime/root/root/.bashrc"
 install -d "$runtime/db/usr/lib/udev/hwdb.d"
 tar -xf "$work/sources/v262.2" --strip-components=2 -C "$runtime/db/usr/lib/udev/hwdb.d" \
     systemd-262.2/hwdb.d/20-{usb,pci}-{vendor-model,classes}.hwdb

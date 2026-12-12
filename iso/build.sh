@@ -50,18 +50,17 @@ desktop="$out/packages/desktop.list"
 if [[ ! -e "$desktop" ]] && compgen -G "$out/packages/cosmic-panel-*.spk" >/dev/null; then
     desktop="$project/config/desktop.list"
 fi
+[[ -f "$desktop" ]] || die "stage the COSMIC package archives before building $profile"
 desktop_packages=()
-if [[ -f "$desktop" ]]; then
-    [[ "$(realpath -m -- "$desktop")" == "$desktop" ]] || die "unsafe desktop package list path"
-    while IFS= read -r archive || [[ -n "$archive" ]]; do
-        [[ -z "$archive" ]] && continue
-        [[ "$archive" =~ ^[a-z0-9][a-z0-9+_.-]+-x86_64\.spk$ ]] || die "invalid desktop package entry $archive"
-        [[ -f "$out/packages/$archive" && ! -L "$out/packages/$archive" ]] ||
-            die "desktop package $archive is missing"
-        desktop_packages+=("$out/packages/$archive")
-    done < "$desktop"
-    (("${#desktop_packages[@]}")) || die "desktop package list is empty"
-fi
+[[ "$(realpath -m -- "$desktop")" == "$desktop" ]] || die "unsafe desktop package list path"
+while IFS= read -r archive || [[ -n "$archive" ]]; do
+    [[ -z "$archive" ]] && continue
+    [[ "$archive" =~ ^[a-z0-9][a-z0-9+_.-]+-x86_64\.spk$ ]] || die "invalid desktop package entry $archive"
+    [[ -f "$out/packages/$archive" && ! -L "$out/packages/$archive" ]] ||
+        die "desktop package $archive is missing"
+    desktop_packages+=("$out/packages/$archive")
+done < "$desktop"
+(("${#desktop_packages[@]}")) || die "desktop package list is empty"
 live_packages=()
 while read -r tag digest archive; do
     [[ "$tag" =~ ^packages-[0-9.]+$ && "$digest" =~ ^[0-9a-f]{64}$ &&
@@ -79,7 +78,6 @@ while read -r tag digest archive; do
 done < "$project/config/live-packages"
 nvidia_packages=()
 if [[ "$profile" != standard ]]; then
-    (("${#desktop_packages[@]}")) || die "build the shared COSMIC packages before the $profile image"
     userspace="$("$project/bootstrap/nvidia.sh" "$profile" filename)"
     module="$("$project/bootstrap/nvidia.sh" "$profile" modules-filename "$version" "$revision")"
     "$project/bootstrap/nvidia.sh" "$profile"
@@ -171,6 +169,9 @@ chmod 0700 "$scratch/root/root"
 printf 'silen\n' > "$scratch/hostname"
 printf 'Silen Linux\n\n' > "$scratch/issue"
 install -m644 "$scratch/hostname" "$scratch/issue" "$scratch/root/etc/"
+printf '127.0.0.1 localhost\n127.0.1.1 silen\n::1 localhost ip6-localhost ip6-loopback\n' > "$scratch/root/etc/hosts"
+printf '%s\n' 'C /home/silen/.bashrc - silen silen - /etc/skel/.bashrc' \
+    >> "$scratch/root/etc/tmpfiles.d/silen-home.conf"
 live_password='$6$silen-live$SffMO8bL4lqWH6Z0KEd9gpFGPhsSDyWID5dWcUhovL0OzlthaPQbevEObjtMPPLS6mpYX2fHitCQsRs4Y9I1v.'
 awk -F: -v OFS=: -v hash="$live_password" '$1 == "silen" {$2 = hash; $3 = ""; $5 = ""} {print}' \
     "$scratch/root/etc/shadow" > "$scratch/shadow"
@@ -276,8 +277,8 @@ fi
 common=("${live_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}")
 base="$out/cache/live-base.tar"
 base_key="$( {
-    hash_tree -C "$scratch/root"
-    sha256sum "$out/work/spk" "${common[@]}"
+    hash_tree --exclude=./usr/bin/spk -C "$scratch/root"
+    sha256sum "${common[@]}"
 } | sha256sum | cut -d' ' -f1)"
 if [[ -f "$base" && ! -L "$base" && -f "$base.sha256" && ! -L "$base.sha256" &&
       "$(head -n1 "$base.sha256")" == "$base_key" &&
@@ -286,6 +287,7 @@ if [[ -f "$base" && ! -L "$base" && -f "$base.sha256" && ! -L "$base.sha256" &&
     mv -T "$scratch/root" "$scratch/bootstrap"
     mkdir "$scratch/root"
     tar -xpf "$base" -C "$scratch/root"
+    install -m755 "$out/work/spk" "$scratch/root/usr/bin/spk"
 else
     # Move only bootstrap copies covered by pinned archives, inside the disposable staging root.
     for package in "${live_packages[@]}"; do
@@ -313,7 +315,7 @@ MIGRATE
     for package in "${common[@]}"; do
         "$out/work/spk" --root "$scratch/root" get "$package"
     done
-    tar -cf "$scratch/base.tar" -C "$scratch/root" .
+    tar --exclude=./usr/bin/spk -cf "$scratch/base.tar" -C "$scratch/root" .
     chmod 600 "$scratch/base.tar"
     { printf '%s\n' "$base_key"; sha256sum < "$scratch/base.tar"; } > "$scratch/base.sha256"
 fi
@@ -370,15 +372,21 @@ if (("${#desktop_packages[@]}")); then
     printf 'SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="render", MODE="0660"\n' \
         > "$scratch/root/usr/lib/udev/rules.d/61-silen-render.rules"
     printf 'm silen audio\n' > "$scratch/root/etc/sysusers.d/silen-audio.conf"
-    install -d "$scratch/root/etc/profile.d"
-    if [[ ! -e "$scratch/root/etc/profile" ]]; then
-        cat > "$scratch/root/etc/profile" <<'PROFILE'
-for profile in /etc/profile.d/*.sh; do
-    [ ! -r "$profile" ] || . "$profile"
-done
-unset profile
-PROFILE
-    fi
+    install -d "$scratch/root/etc/profile.d" "$scratch/root/etc/systemd/system/getty@tty1.service.d" \
+        "$scratch/root/usr/libexec"
+    cat > "$scratch/root/etc/systemd/system/getty@tty1.service.d/live-autologin.conf" <<'GETTY'
+[Service]
+ExecStart=
+ExecStart=-/usr/libexec/silen-live-getty ${TERM}
+GETTY
+    cat > "$scratch/root/usr/libexec/silen-live-getty" <<'GETTY_SCRIPT'
+#!/usr/bin/bash
+if [[ ! -e /run/silen-live-tty1 ]] && mkdir -m 0700 /run/silen-live-tty1; then
+    exec /usr/sbin/agetty --autologin silen --noreset --noclear - "$@"
+fi
+exec /usr/sbin/agetty --noreset --noclear - "$@"
+GETTY_SCRIPT
+    chmod 755 "$scratch/root/usr/libexec/silen-live-getty"
     cat > "$scratch/root/etc/profile.d/silen-cosmic.sh" <<'SESSION'
 if [[ $- == *i* && $USER == silen && -z ${WAYLAND_DISPLAY:-} && $(tty) == /dev/tty1 ]]; then
     for attempt in {1..15}; do
@@ -391,6 +399,7 @@ if [[ $- == *i* && $USER == silen && -z ${WAYLAND_DISPLAY:-} && $(tty) == /dev/t
         [[ $(loginctl show-session "$XDG_SESSION_ID" -p Active --value) == yes ]] &&
         busctl --user list --no-pager >/dev/null; then
         export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        export LANG="${LANG:-C.UTF-8}"
         if XDG_SESSION_TYPE=wayland /usr/bin/start-cosmic --in-login-shell >>"$XDG_RUNTIME_DIR/cosmic.log" 2>&1; then
             exit
         fi

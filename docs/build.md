@@ -33,8 +33,7 @@ Each image has a SHA-256 sidecar.
 
 Stage the desktop archives listed in `config/desktop.list` under
 `out/packages/`. A local `out/packages/desktop.list` overrides the selection.
-Without a list override or a staged cosmic-panel archive, the standard
-target builds a console image and the NVIDIA targets stop. Desktop assembly uses
+All three targets require the COSMIC archives. Desktop assembly uses
 `update-mime-database` and `update-desktop-database` from shared-mime-info
 and desktop-file-utils on the build host.
 
@@ -156,3 +155,12 @@ printf '┌──┐\n│  │\n└──┘\n'
 Use nmtui to join a network. Check the borders in both the console
 and COSMIC Terminal. Keep network names, addresses, serial numbers and
 passwords out of shared logs.
+
+The live image starts COSMIC on tty1 as `silen`. After logout, tty1
+returns to the regular login prompt. If startup fails, the login shell
+stays open and prints the log location. Other terminals require login.
+
+An installer should provision accounts and the hostname for the target
+system. Use the reusable packages and keep the live image's tty1 drop-in,
+`/usr/libexec/silen-live-getty`, `/etc/profile.d/silen-cosmic.sh`, live
+home setup, shadow, sudoers and NetworkManager policy out of the target.

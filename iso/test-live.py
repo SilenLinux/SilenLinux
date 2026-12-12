@@ -254,8 +254,14 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
             )
             for package, binary in (("hello", "hello"), ("htop", "htop"), ("btop", "btop"),
                                     ("neovim", "nvim"), ("ripgrep", "rg"), ("fzf", "fzf")):
-                check(f'sudo -n spk get {package} && {binary} --version && '
-                      f'sudo -n spk ls | grep "^{package} "',
+                install = f"sudo -n spk get {package}"
+                if package == "neovim":
+                    install = (
+                        "TERM=xterm-256color LANG=C.UTF-8 script -qec 'sudo -n spk get neovim' /tmp/spk-pulsar && "
+                        "grep -aFq 'spk / pulsar' /tmp/spk-pulsar && grep -aFq 'Total downloaded' /tmp/spk-pulsar && "
+                        "grep -aEq 'Installed [0-9]+ package' /tmp/spk-pulsar"
+                    )
+                check(f'{install} && {binary} --version && sudo -n spk ls | grep "^{package} "',
                       package.upper(), 180)
             check(
                 'sudo -n spk rm hello && test ! -e /usr/bin/hello && sudo -n spk get hello && hello && '
@@ -301,6 +307,15 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 )
                 expect(b"SILEN_RADIOS_END", timeout=30)
                 raise
+
+        def auto_login():
+            check('(for i in {1..75}; do '
+                  'active=$(loginctl show-seat seat0 -p ActiveSession --value); '
+                  'if test "$(loginctl show-session "$active" -p TTY --value)" = tty1 && '
+                  'test "$(loginctl show-session "$active" -p Name --value)" = silen && '
+                  'pgrep -u 1000 -x cosmic-comp >/dev/null; then exit 0; fi; '
+                  'sleep 2; done; loginctl list-sessions; tail -50 "$XDG_RUNTIME_DIR/cosmic.log"; exit 1)',
+                  "AUTO_LOGIN", 165)
 
         def desktop():
             def receive():
@@ -363,7 +378,7 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                     check('systemctl --user is-active systemd-tmpfiles-setup.service && '
                           'test -d "$HOME/.local/share"', "USER_DATA")
                     keys(("ctrl-alt-f2",))
-                    time.sleep(1)
+                    check('ps -t tty2 -o comm= | grep -Fx agetty', "TTY2_GETTY")
                     keys((*"silen", "ret"))
                     time.sleep(2)
                     keys((*"silen", "ret"))
@@ -379,11 +394,6 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                     keys((*"exit", "ret"))
                     keys(("ctrl-alt-f1",))
                     screenshot("tty1")
-                    keys("silen")
-                    keys(("ret",))
-                    time.sleep(2)
-                    keys("silen")
-                    keys(("ret",))
                     send(
                         b'for attempt in {1..90}; do '
                         b'for display in "$XDG_RUNTIME_DIR"/wayland-*; do '
@@ -486,25 +496,29 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         time.sleep(1)
                         keys(("alt-f4",))
                         time.sleep(3)
-                    send(
-                        b'export WAYLAND_DISPLAY="$(systemctl --user show-environment | sed -n s/^WAYLAND_DISPLAY=//p)"; '
-                        b'/usr/bin/cosmic-term --no-daemon -w "$HOME" -e /usr/bin/bash -c '
-                        b'\'echo Silen COSMIC Terminal; touch /tmp/silen-pty-ready; exec /usr/bin/bash -i\' '
-                        b'>/tmp/silen-terminal.log 2>&1 &'
+                    prompt_check = (
+                        r"""actual=$(printf "%s" "${PS1@P}" | sed -E 's/[\x01\x02]|\x1b\[[0-9;]*m//g'); """
+                        'printf "%s\\n" "$actual" > /tmp/silen-terminal-prompt; '
+                        'test "$actual" = "silen@silen:~\\$ " && touch ~/silen-terminal'
                     )
+                    send((
+                        f"printf '%s\\n' {quote(prompt_check)} > /tmp/prompt-check; "
+                        'export WAYLAND_DISPLAY="$(systemctl --user show-environment | sed -n s/^WAYLAND_DISPLAY=//p)"; '
+                        '/usr/bin/cosmic-term --no-daemon -w "$HOME" >/tmp/silen-terminal.log 2>&1 &'
+                    ).encode())
                     send(
                         b'for attempt in {1..45}; do '
-                        b'if test -f /tmp/silen-pty-ready; then '
+                        b'if pgrep -u 1000 -x cosmic-term >/dev/null; then '
                         b'printf "SILEN_TERMINAL_%s\\n" STARTED; break; fi; sleep 1; done; '
                         b'tail -n 40 /tmp/silen-terminal.log'
                     )
                     expect(b"SILEN_TERMINAL_STARTED", timeout=55)
                     time.sleep(8)
-                    keys((*"touch", "spc", *"silen", "minus", *"terminal", "ret"))
+                    keys(("dot", "spc", "slash", *"tmp", "slash", *"prompt", "minus", *"check", "ret"))
                     send(
                         b'for attempt in {1..20}; do '
                         b'if test -f /home/silen/silen-terminal; then '
-                        b'printf "SILEN_TERMINAL_%s\\n" OK; break; fi; sleep 1; done'
+                        b'cat /tmp/silen-terminal-prompt; printf "SILEN_TERMINAL_%s\\n" OK; break; fi; sleep 1; done'
                     )
                     try:
                         expect(b"SILEN_TERMINAL_OK", timeout=30)
@@ -606,6 +620,25 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         b'printf "SILEN_LOGOUT_%s\\n" OK; break; fi; sleep 1; done'
                     )
                     expect(b"SILEN_LOGOUT_OK", timeout=50)
+                    check('(for i in {1..20}; do '
+                          'if ps -t tty1 -o comm= | grep -Fx agetty && '
+                          '! pgrep -u 1000 -x cosmic-comp; then exit 0; fi; sleep 1; done; exit 1)',
+                          "LOGOUT_GETTY", 30)
+                    screenshot("logout-login")
+                    failure = quote('#!/usr/bin/bash\nprintf "Test startup failure as %s\\n" "$(id -un)" >&2\nexit 1')
+                    check(f"printf '%s\\n' {failure} > /tmp/failed-cosmic && "
+                          "sudo -n install -m755 /tmp/failed-cosmic /usr/bin/start-cosmic",
+                          "FAILURE_FIXTURE")
+                    keys((*"silen", "ret"))
+                    time.sleep(2)
+                    keys((*"silen", "ret"))
+                    check('(for i in {1..25}; do '
+                          'if grep -Fq "Test startup failure as silen" "$XDG_RUNTIME_DIR/cosmic.log" && '
+                          'ps -t tty1 -o comm= | grep -Fx bash && '
+                          '! pgrep -u 1000 -x cosmic-comp; then exit 0; fi; sleep 1; done; exit 1)',
+                          "RECOVERY_SHELL", 35)
+                    screenshot("recovery-shell")
+
 
         try:
             login()
@@ -634,6 +667,15 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 b'printf "SILEN_SESSION_%s\\n" OK'
             )
             expect(b"SILEN_SESSION_OK")
+            if args.desktop:
+                auto_login()
+            user_prompt = quote(r'printf "%s\n" "${PS1@P}"; test "${PS1@P}" = "silen@silen:~\$ "')
+            root_prompt = quote(r'printf "%s\n" "${PS1@P}"; test "${PS1@P}" = "root@silen:~# "')
+            check('test "$HOSTNAME" = silen && test "$(cat /etc/hostname)" = silen && '
+                  'getent hosts silen | grep "^127.0.1.1 " && '
+                  f'NO_COLOR=1 bash -ic {user_prompt} && sudo -n -i env NO_COLOR=1 bash -ic {root_prompt}',
+                  "PROMPTS")
+
             send(
                 b'printf "silen\\n" > live-test && tar -cf /tmp/live-test.tar live-test && '
                 b'tar -tf /tmp/live-test.tar | grep -Fx live-test && '
@@ -791,6 +833,8 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 desktop()
             send(b"sudo -n reboot")
             login()
+            if args.desktop:
+                auto_login()
             send(b"sudo -n poweroff")
             shutdown_output, _ = guest.communicate(timeout=90)
             log.write(shutdown_output)
