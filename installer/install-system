@@ -194,6 +194,7 @@ rm -f "$root"/etc/systemd/system/getty.target.wants/getty@tty1.service
 ln -sfn /dev/null "$root"/etc/systemd/system/getty@tty1.service
 ln -sfn ../../../../usr/lib/systemd/system/getty@.service \
     "$root"/etc/systemd/system/getty.target.wants/getty@tty2.service
+rm -f "$root/etc/systemd/system/"{cosmic-greeter,cosmic-greeter-daemon}.service
 install -d "$root/etc/systemd/system/multi-user.target.wants"
 ln -sfn ../../../../usr/lib/systemd/system/cosmic-greeter.service \
     "$root"/etc/systemd/system/multi-user.target.wants/cosmic-greeter.service

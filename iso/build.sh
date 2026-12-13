@@ -500,6 +500,8 @@ install -Dm644 "$project/greeter/cosmic-greeter-daemon.service" "$scratch/root/u
 install -Dm644 "$project/greeter/cosmic-greeter.sysusers" "$scratch/root/usr/lib/sysusers.d/cosmic-greeter.conf"
 install -Dm644 "$project/greeter/cosmic-greeter.tmpfiles" "$scratch/root/usr/lib/tmpfiles.d/cosmic-greeter.conf"
 install -Dm644 "$project/greeter/com.system76.CosmicGreeter.conf" "$scratch/root/usr/share/dbus-1/system.d/com.system76.CosmicGreeter.conf"
+ln -sfn /dev/null "$scratch/root/etc/systemd/system/cosmic-greeter.service"
+ln -sfn /dev/null "$scratch/root/etc/systemd/system/cosmic-greeter-daemon.service"
 favorites="$scratch/root/usr/local/share/cosmic/com.system76.CosmicAppList/v1/favorites"
 install -d "${favorites%/*}"
 cp "$scratch/root/usr/share/cosmic/com.system76.CosmicAppList/v1/favorites" "$favorites"
