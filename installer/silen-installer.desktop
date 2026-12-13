@@ -1,7 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Install Silen Linux
-Exec=silen-installer
+Comment=Install the complete Silen Linux system
+Exec=/usr/libexec/silen/silen-installer-run
 Icon=silen
 Terminal=false
 Categories=System;
+StartupNotify=true

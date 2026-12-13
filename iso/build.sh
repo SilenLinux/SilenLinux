@@ -8,6 +8,71 @@ root="$out/rootfs"
 image="${SILEN_DEV_IMAGE:-localhost/silen-dev:trixie}"
 jobs="${JOBS:-$(nproc)}"
 die() { printf 'iso: %s\n' "$*" >&2; exit 1; }
+hash_tree() {
+    tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner "$@" -cf - . |
+        sha256sum | cut -d' ' -f1
+}
+build_qt_app() {
+    local src="$1" build="$2" binary="$3" key
+    key="$( { hash_tree -C "$src"; podman image inspect --format '{{.Id}}' "$image"; } |
+        sha256sum | cut -d' ' -f1)"
+    if [[ -f "$build/inputs" && "$(<"$build/inputs")" == "$key" && -x "$build/$binary" ]]; then
+        return
+    fi
+    install -d "$build"
+    podman run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
+        --userns=keep-id --user "$(id -u):$(id -g)" --env JOBS="$jobs" \
+        -v "$src:/src:ro,z" -v "$build:/build:rw,z" -w /build "$image" bash -ec '
+            cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release >/build/configure.log
+            cmake --build /build -j"$JOBS"' || die "failed to build $binary"
+    [[ -x "$build/$binary" ]] || die "Qt build did not produce $binary"
+    printf '%s\n' "$key" > "$build/inputs"
+}
+stage_qt_runtime() {
+    local runtime="$out/work/qt6-runtime" key
+    key="$( { podman image inspect --format '{{.Id}}' "$image"; sed -n '/^stage_qt_runtime() {$/,/^}$/p' "$project/iso/build.sh"; } |
+        sha256sum | cut -d' ' -f1)"
+    if [[ -f "$runtime/inputs" && "$(<"$runtime/inputs")" == "$key" &&
+          -f "$runtime/lib/libQt6Core.so.6" && -f "$runtime/plugins/platforms/libqxcb.so" ]]; then
+        return
+    fi
+    rm -rf -- "$runtime"
+    install -d "$runtime"
+    podman run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
+        --userns=keep-id --user "$(id -u):$(id -g)" -v "$runtime:/qt:rw,z" "$image" bash -ec '
+        set -euo pipefail
+        install -d /qt/lib /qt/plugins/platforms /qt/plugins/xcbglintegrations
+        libs=(libQt6Core.so.6 libQt6DBus.so.6 libQt6Gui.so.6 libQt6Widgets.so.6 libQt6XcbQpa.so.6
+            libICE.so.6 libSM.so.6 libatomic.so.1 libb2.so.1 libbrotlicommon.so.1 libbrotlidec.so.1
+            libdouble-conversion.so.3 libgomp.so.1 libgraphite2.so.3 libicudata.so.76 libicui18n.so.76
+            libicuuc.so.76 libmd4c.so.0 libpcre2-16.so.0 libxcb-cursor.so.0 libxcb-icccm.so.4
+            libxcb-image.so.0 libxcb-keysyms.so.1 libxcb-render-util.so.0 libxcb-util.so.1)
+        plugins=(platforms/libqxcb.so platforms/libqoffscreen.so xcbglintegrations/libqxcb-glx-integration.so)
+        install -d /qt/licenses
+        for lib in "${libs[@]}"; do
+            cp -L "/usr/lib/x86_64-linux-gnu/$lib" /qt/lib/
+        done
+        for plugin in "${plugins[@]}"; do
+            cp -L "/usr/lib/x86_64-linux-gnu/qt6/plugins/$plugin" "/qt/plugins/$plugin"
+        done
+        {
+            for lib in "${libs[@]}"; do
+                readlink -f "/usr/lib/x86_64-linux-gnu/$lib"
+            done
+            printf "/usr/lib/x86_64-linux-gnu/qt6/plugins/%s\n" "${plugins[@]}"
+        } | sed "s|^/usr/lib/|*/lib/|" | xargs dpkg-query -S |
+            cut -d: -f1 | sort -u > /qt/licenses/packages
+        while read -r pkg; do
+            install -m644 "/usr/share/doc/$pkg/copyright" "/qt/licenses/$pkg.copyright"
+            dpkg-query -W -f="\${Package}\t\${Version}\t\${source:Package}\t\${source:Version}\n" "$pkg"
+        done </qt/licenses/packages |
+            awk -F "\t" "{ print \$0 \"\thttps://snapshot.debian.org/package/\" \$3 \"/\" \$4 \"/\" }" \
+                > /qt/licenses/packages.tsv
+        rm /qt/licenses/packages
+        install -m644 /usr/share/common-licenses/{GPL-3,LGPL-3} /qt/licenses/
+    '
+    printf '%s\n' "$key" > "$runtime/inputs"
+}
 
 profile="${1:-standard}"
 case "$profile" in
@@ -16,9 +81,6 @@ case "$profile" in
     nvidia-legacy) name=silen-linux-nvidia-legacy-x86_64.iso ;;
     *) die "unknown live profile $profile" ;;
 esac
-installer_mode="${SILEN_INSTALLER:-0}"
-[[ "$installer_mode" == 0 || "$installer_mode" == 1 ]] || die "invalid SILEN_INSTALLER mode"
-[[ "$installer_mode" == 0 ]] || name="${name%.iso}-installer.iso"
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer"
 [[ "$(realpath -m -- "$root")" == "$root" ]] || die "unsafe root filesystem path"
 [[ -f "$root/usr/lib/systemd/systemd" && -x "$root/usr/bin/bash" ]] ||
@@ -91,12 +153,9 @@ live_packages=("${release_packages[@]}")
 release_packages=()
 read_release_packages "$project/config/default-desktop.list"
 default_packages=("${release_packages[@]}")
-installer_packages=()
-if [[ "$installer_mode" == 1 ]]; then
-    release_packages=()
-    read_release_packages "$project/config/installer-packages.list"
-    installer_packages=("${release_packages[@]}")
-fi
+release_packages=()
+read_release_packages "$project/config/installer-packages.list"
+installer_packages=("${release_packages[@]}")
 base_packages=()
 while read -r digest archive || [[ -n "$digest$archive" ]]; do
     [[ -z "$digest" && -z "$archive" ]] && continue
@@ -160,20 +219,40 @@ cd /work
 rm -rf -- "$scratch"
 BUILD
 fi
+build_qt_app "$project/installer" "$out/work/installer-build" silen-installer
+build_qt_app "$project/welcome" "$out/work/welcome-build" silen-welcome
+stage_qt_runtime
+installer_bin="$out/work/installer-build/silen-installer"
+welcome_bin="$out/work/welcome-build/silen-welcome"
+greeter_dir="$out/work/graphics/cosmic/target/x86_64-unknown-linux-gnu/release"
+greetd_bin="$out/work/greeter-build/greetd"
+for file in "$installer_bin" "$welcome_bin" "$greetd_bin" \
+    "$greeter_dir/cosmic-greeter" "$greeter_dir/cosmic-greeter-daemon"; do
+    [[ -x "$file" ]] || die "missing graphical component $file"
+done
 stamp="$work/$name.inputs"
-hash_tree() {
-    tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner "$@" -cf - . |
-        sha256sum | cut -d' ' -f1
-}
 inputs="$( {
     hash_tree -C "$root"
     sha256sum "$project/config/repository.toml" "$project/config/live-packages" "$project/config/base-packages.list" \
         "$project/config/default-desktop.list" "$project/config/mimeapps.list" "${default_packages[@]}" \
         "${live_packages[@]}" "${base_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}" "${nvidia_packages[@]}" \
-        "$out/work/spk" "$project/iso/build.sh" "$project/config/fastfetch/"*
-    if [[ "$installer_mode" == 1 ]]; then
-        sha256sum "$project/installer/install-system" "$project/config/installer-packages.list" "${installer_packages[@]}"
-    fi
+        "$out/work/spk" "$project/iso/build.sh" "$project/iso/qt-runtime-notice.txt" "$project/config/fastfetch/"*
+    sha256sum "$project/installer/install-system" "$project/config/installer-packages.list" "${installer_packages[@]}" \
+        "$project/installer/main.cpp" "$project/installer/CMakeLists.txt" \
+        "$project/installer/silen-installer.desktop" "$project/installer/silen-installer-run" \
+        "$project/installer/artwork/silen.svg" "$project/installer/artwork/installer-pic.png" \
+        "$project/welcome/main.cpp" "$project/welcome/CMakeLists.txt" \
+        "$project/welcome/org.silenlinux.Welcome.desktop" \
+        "$project/welcome/org.silenlinux.Welcome.autostart.desktop" \
+        "$project/welcome/silen-welcome-run" "$project/welcome/artwork/org.silenlinux.Welcome.png" \
+        "$project/greeter/cosmic-greeter.toml" "$project/greeter/cosmic-greeter.service" \
+        "$project/greeter/cosmic-greeter-daemon.service" "$project/greeter/cosmic-greeter.pam" \
+        "$project/greeter/greetd-greeter.pam" \
+        "$project/greeter/cosmic-greeter.sysusers" "$project/greeter/cosmic-greeter.tmpfiles" \
+        "$project/greeter/cosmic-greeter-start" "$project/greeter/com.system76.CosmicGreeter.conf" \
+        "$installer_bin" "$welcome_bin" "$greetd_bin" \
+        "$greeter_dir/cosmic-greeter" "$greeter_dir/cosmic-greeter-daemon"
+    hash_tree -C "$out/work/qt6-runtime"
     sha256sum "$out/work/bootstrap/glibc-version"
     hash_tree -C "$work/grub"
     podman image inspect --format '{{.Id}}' "$image"
@@ -388,15 +467,43 @@ install -Dm644 "$project/config/repository.toml" "$scratch/root/etc/spk/reposito
 for package in "${default_packages[@]}"; do
     "$out/work/spk" --root "$scratch/root" get "$package"
 done
-if [[ "$installer_mode" == 1 ]]; then
-    for package in "${installer_packages[@]}"; do
-        archive="${package##*/}"
-        if ! "$out/work/spk" --root "$scratch/root" ls | grep -Fx "$(sed -E 's/^(.*)-([^-]+-[^-]+)-x86_64\.spk$/\1 \2/' <<< "$archive")" >/dev/null; then
-            "$out/work/spk" --root "$scratch/root" get "$package"
-        fi
-    done
-    install -Dm755 "$project/installer/install-system" "$scratch/root/usr/libexec/silen/install-system"
-fi
+for package in "${installer_packages[@]}"; do
+    archive="${package##*/}"
+    if ! "$out/work/spk" --root "$scratch/root" ls | grep -Fx "$(sed -E 's/^(.*)-([^-]+-[^-]+)-x86_64\.spk$/\1 \2/' <<< "$archive")" >/dev/null; then
+        "$out/work/spk" --root "$scratch/root" get "$package"
+    fi
+done
+install -Dm755 "$project/installer/install-system" "$scratch/root/usr/libexec/silen/install-system"
+install -Dm755 "$installer_bin" "$scratch/root/usr/libexec/silen/silen-installer"
+install -Dm755 "$project/installer/silen-installer-run" "$scratch/root/usr/libexec/silen/silen-installer-run"
+install -Dm644 "$project/installer/silen-installer.desktop" "$scratch/root/usr/share/applications/silen-installer.desktop"
+install -Dm644 "$project/installer/artwork/silen.svg" "$scratch/root/usr/share/icons/hicolor/scalable/apps/silen.svg"
+install -Dm755 "$welcome_bin" "$scratch/root/usr/libexec/silen/silen-welcome"
+install -Dm755 "$project/welcome/silen-welcome-run" "$scratch/root/usr/libexec/silen/silen-welcome-run"
+install -Dm644 "$project/welcome/org.silenlinux.Welcome.desktop" "$scratch/root/usr/share/applications/org.silenlinux.Welcome.desktop"
+install -Dm644 "$project/welcome/org.silenlinux.Welcome.autostart.desktop" "$scratch/root/etc/xdg/autostart/org.silenlinux.Welcome.desktop"
+install -Dm644 "$project/welcome/artwork/org.silenlinux.Welcome.png" "$scratch/root/usr/share/icons/hicolor/96x96/apps/org.silenlinux.Welcome.png"
+install -d "$scratch/root/usr/lib/silen/qt6"
+cp -a "$out/work/qt6-runtime/lib" "$out/work/qt6-runtime/plugins" "$scratch/root/usr/lib/silen/qt6/"
+install -d "$scratch/root/usr/share/licenses/silen-qt6"
+cp -a "$out/work/qt6-runtime/licenses/." "$scratch/root/usr/share/licenses/silen-qt6/"
+install -m644 "$project/iso/qt-runtime-notice.txt" "$scratch/root/usr/share/licenses/silen-qt6/README"
+install -Dm755 "$greetd_bin" "$scratch/root/usr/bin/greetd"
+install -Dm755 "$greeter_dir/cosmic-greeter" "$scratch/root/usr/bin/cosmic-greeter"
+install -Dm755 "$greeter_dir/cosmic-greeter-daemon" "$scratch/root/usr/bin/cosmic-greeter-daemon"
+install -Dm755 "$project/greeter/cosmic-greeter-start" "$scratch/root/usr/bin/cosmic-greeter-start"
+install -Dm644 "$project/greeter/cosmic-greeter.toml" "$scratch/root/etc/greetd/cosmic-greeter.toml"
+install -Dm644 "$project/greeter/cosmic-greeter.pam" "$scratch/root/etc/pam.d/cosmic-greeter"
+install -Dm644 "$project/greeter/greetd-greeter.pam" "$scratch/root/etc/pam.d/greetd-greeter"
+install -Dm644 "$project/greeter/cosmic-greeter.service" "$scratch/root/usr/lib/systemd/system/cosmic-greeter.service"
+install -Dm644 "$project/greeter/cosmic-greeter-daemon.service" "$scratch/root/usr/lib/systemd/system/cosmic-greeter-daemon.service"
+install -Dm644 "$project/greeter/cosmic-greeter.sysusers" "$scratch/root/usr/lib/sysusers.d/cosmic-greeter.conf"
+install -Dm644 "$project/greeter/cosmic-greeter.tmpfiles" "$scratch/root/usr/lib/tmpfiles.d/cosmic-greeter.conf"
+install -Dm644 "$project/greeter/com.system76.CosmicGreeter.conf" "$scratch/root/usr/share/dbus-1/system.d/com.system76.CosmicGreeter.conf"
+favorites="$scratch/root/usr/local/share/cosmic/com.system76.CosmicAppList/v1/favorites"
+install -d "${favorites%/*}"
+cp "$scratch/root/usr/share/cosmic/com.system76.CosmicAppList/v1/favorites" "$favorites"
+sed -i '$i\    "silen-installer",' "$favorites"
 install -Dm644 "$project/config/mimeapps.list" "$scratch/root/etc/xdg/mimeapps.list"
 printf '%s\n' "$profile" > "$scratch/root/usr/share/silen/live-profile"
 for package in "${nvidia_packages[@]}"; do
@@ -647,7 +754,7 @@ GRUB
 
 podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
     --userns=keep-id --user "$(id -u):$(id -g)" -v "$work:/work:Z" -w "/work/${scratch##*/}" \
-    "$image" bash -s -- "$jobs" "$name" "$profile" "$installer_mode" <<'BUILD'
+    "$image" bash -s -- "$jobs" "$name" "$profile" <<'BUILD'
 set -euo pipefail
 gzip -dc cd/boot/initramfs.img | cpio -it --quiet > initramfs.list
 if [[ "$3" != standard ]]; then
@@ -660,17 +767,11 @@ if [[ "$3" != standard ]]; then
     if grep '/nouveau.ko$' initramfs.list; then exit 1; fi
 fi
 mkdir -p cd/LiveOS
-xattrs=(-no-xattrs)
-if [[ "$4" == 1 ]]; then
-    xattrs=(-xattrs-exclude '^security[.]selinux$')
-fi
-mksquashfs root cd/LiveOS/squashfs.img -noappend -all-root "${xattrs[@]}" -comp zstd -processors "$1"
-if [[ "$4" == 1 ]]; then
-    sha256sum < cd/LiveOS/squashfs.img > cd/LiveOS/squashfs.sha256
-    install -Dm755 /work/grub/bin/grub-mkstandalone cd/installer/grub/bin/grub-mkstandalone
-    mkdir -p cd/installer/grub/lib/grub
-    cp -a /work/grub/lib/grub/x86_64-efi cd/installer/grub/lib/grub/
-fi
+mksquashfs root cd/LiveOS/squashfs.img -noappend -all-root -xattrs-exclude '^security[.]selinux$' -comp zstd -processors "$1"
+sha256sum < cd/LiveOS/squashfs.img > cd/LiveOS/squashfs.sha256
+install -Dm755 /work/grub/bin/grub-mkstandalone cd/installer/grub/bin/grub-mkstandalone
+mkdir -p cd/installer/grub/lib/grub
+cp -a /work/grub/lib/grub/x86_64-efi cd/installer/grub/lib/grub/
 /work/grub/bin/grub-mkstandalone --directory=/work/grub/lib/grub/x86_64-efi --format=x86_64-efi \
     --fonts='' --locales='' --modules='part_gpt part_msdos iso9660 search search_label serial linux normal' \
     --output=cd/efi/boot/bootx64.efi "boot/grub/grub.cfg=grub.cfg"

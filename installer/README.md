@@ -1,6 +1,12 @@
-# Silen installer preview
+# Silen installer
 
-Build the interface with Qt 6 Widgets and CMake.
+The installer is the Qt 6 Widgets application in `main.cpp`. CMake builds it
+against Qt Widgets in the selected build image. The ISO build uses the same
+image to stage the private runtime used by the installer and Silen Welcome.
+The build cache keys include the image ID. Keep that image to reproduce the
+same Qt inputs. The ISO ships package versions, corresponding source links,
+license texts and replacement instructions in
+`/usr/share/licenses/silen-qt6`.
 
 ```sh
 cmake -S installer -B out/installer/ui
@@ -9,19 +15,21 @@ QT_QPA_PLATFORM=offscreen out/installer/ui/silen-installer --preview
 bash installer/test-extraction.sh
 ```
 
-The interface uses the original welcome artwork and Silen logo. Packaging
-the interface requires Qt 6 Widgets and its platform plugins built for
-independent Silen. A host build is useful for previewing the interface.
+Every normal image includes the installer and the "Install Silen Linux"
+launcher. It opens on the live desktop and runs the offline backend
+`install-system` through sudo in a private mount namespace.
 
-Build a separate experimental Standard image with the offline backend.
+The backend writes GPT, a FAT32 EFI system partition and an ext4 root, then
+extracts the verified SquashFS system from the live medium. It removes the
+live user, live autologin and installer files from the installed system. The
+new account uses password-based sudo through `silen-admin`.
 
-```sh
-SILEN_INSTALLER=1 JOBS=4 bash iso/build.sh standard
-```
+The live image boots COSMIC directly. Installed systems use the COSMIC
+greeter with greetd on VT 1, with a getty fallback on VT 2. Silen Welcome
+opens on the first graphical login only.
 
-The image adds partitioning tools and carries the filesystem digest and
-GRUB tools on the ISO. The helper requires a private mount namespace, a
-read-only live boot medium, and typed confirmation of the selected disk.
-Test installation only in a disposable virtual machine. The backend
-currently configures an authenticated tty1 login that starts COSMIC on
-the active seat. Integration with the COSMIC graphical greeter is pending.
+The helper receives a NUL-delimited request on stdin in this order: disk
+path, disk sequence, literal `ERASE` followed by the disk path, username,
+hostname, layout, timezone and password. Test installation only in a
+disposable virtual machine with a blank disk and the ISO as optical media.
+Never put the test password in arguments, logs or serial command history.

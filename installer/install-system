@@ -117,9 +117,15 @@ grep -Eq '^ID=(silen|"silen")$' "$src/usr/lib/os-release" || die 'Unexpected sys
 [[ -f $src/usr/share/zoneinfo/$zone && -s $src/etc/spk/repository.toml ]] || die 'Missing timezone or SPK configuration'
 [[ -d $src/var/lib/spk && -s $src/etc/spk/root ]] || die 'Missing installed SPK database'
 [[ -u $src/usr/bin/sudo && $(stat -c '%u:%a' "$src/usr/bin/sudo") == 0:4755 ]] || die 'Trusted sudo is missing'
-for file in bash start-cosmic cosmic-comp firefox spk sudo visudo useradd userdel usermod groupadd chpasswd dracut; do
+for file in bash start-cosmic cosmic-comp firefox spk sudo visudo useradd userdel usermod groupadd chpasswd dracut \
+    greetd cosmic-greeter cosmic-greeter-daemon cosmic-greeter-start; do
     mode=$(stat -Lc %a "$src/usr/bin/$file") || die "System filesystem is missing $file"
     [[ -f $src/usr/bin/$file ]] && (( (8#$mode & 0111) != 0 )) || die "System filesystem cannot run $file"
+done
+for file in usr/bin/greetd usr/libexec/silen/silen-welcome usr/libexec/silen/silen-welcome-run \
+    usr/share/applications/org.silenlinux.Welcome.desktop usr/lib/silen/qt6/plugins/platforms/libqxcb.so \
+    etc/pam.d/cosmic-greeter etc/pam.d/greetd-greeter etc/greetd/cosmic-greeter.toml; do
+    [[ -e $src/$file ]] || die "System filesystem is missing $file"
 done
 if awk -F: -v user="$user" '$1==user && $1!="silen" {found=1} END{exit !found}' "$src/etc/passwd"; then
     die 'The username is reserved by the system'
@@ -174,12 +180,25 @@ printf 'LANG=C.UTF-8\n' > "$root/etc/locale.conf"
 printf 'KEYMAP=%s\n' "$layout" > "$root/etc/vconsole.conf"
 chmod 0644 "$root"/etc/{hostname,hosts,fstab,locale.conf,vconsole.conf}
 ln -sfn "/usr/share/zoneinfo/$zone" "$root/etc/localtime"
-: > "$root/etc/machine-id"
+install -m644 /dev/null "$root/etc/machine-id"
 rm -f "$root"/{var/lib/dbus/machine-id,var/lib/systemd/random-seed}
 rm -f "$root"/etc/systemd/system/getty@tty1.service.d/live-autologin.conf \
       "$root"/usr/libexec/silen-live-getty "$root"/etc/tmpfiles.d/silen-home.conf \
       "$root"/etc/sysusers.d/silen-audio.conf
-rm -f "$root"/usr/share/applications/silen-installer.desktop "$root"/usr/libexec/silen/install-system
+rm -f "$root"/usr/share/applications/silen-installer.desktop "$root"/usr/libexec/silen/install-system \
+      "$root"/usr/libexec/silen/silen-installer "$root"/usr/libexec/silen/silen-installer-run \
+      "$root"/usr/share/icons/hicolor/scalable/apps/silen.svg \
+      "$root"/etc/profile.d/silen-cosmic.sh
+rm -rf "$root"/usr/local/share/cosmic/com.system76.CosmicAppList
+rm -f "$root"/etc/systemd/system/getty.target.wants/getty@tty1.service
+ln -sfn /dev/null "$root"/etc/systemd/system/getty@tty1.service
+ln -sfn ../../../../usr/lib/systemd/system/getty@.service \
+    "$root"/etc/systemd/system/getty.target.wants/getty@tty2.service
+install -d "$root/etc/systemd/system/multi-user.target.wants"
+ln -sfn ../../../../usr/lib/systemd/system/cosmic-greeter.service \
+    "$root"/etc/systemd/system/multi-user.target.wants/cosmic-greeter.service
+ln -sfn ../../../../usr/lib/systemd/system/cosmic-greeter-daemon.service \
+    "$root"/etc/systemd/system/multi-user.target.wants/cosmic-greeter-daemon.service
 
 stage 'Creating the user account'
 chroot "$root" userdel silen
@@ -208,11 +227,6 @@ chmod 0644 "$root/etc/pam.d/sudo" "$root/etc/pam.d/passwd"
 chroot "$root" visudo -c
 [[ $(stat -c '%u:%a' "$root/usr/bin/sudo") == 0:4755 ]] || die 'Installed sudo permissions are incorrect'
 sed -i "s/<policy user=\"silen\">/<policy user=\"$user\">/" "$root/usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf"
-
-stage 'Configuring authenticated COSMIC startup'
-session="$root/etc/profile.d/silen-cosmic.sh"
-grep -Fq '$USER == silen' "$session" || die 'Unexpected COSMIC session setup'
-sed -i "s/\$USER == silen/\$USER == $user/" "$session"
 
 stage 'Checking SPK and Firefox'
 cmp "$src/etc/spk/repository.toml" "$root/etc/spk/repository.toml"

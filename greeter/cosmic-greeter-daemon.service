@@ -1,0 +1,13 @@
+[Unit]
+Description=COSMIC Greeter Daemon
+After=systemd-sysusers.service systemd-tmpfiles-setup.service
+Wants=systemd-sysusers.service systemd-tmpfiles-setup.service
+
+[Service]
+Type=dbus
+BusName=com.system76.CosmicGreeter
+ExecStart=/usr/bin/cosmic-greeter-daemon
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

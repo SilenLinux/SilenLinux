@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(SilenWelcome LANGUAGES CXX)
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+qt_add_executable(silen-welcome main.cpp)
+target_compile_features(silen-welcome PRIVATE cxx_std_20)
+target_link_libraries(silen-welcome PRIVATE Qt6::Widgets)
+qt_add_resources(silen-welcome artwork PREFIX "/" FILES artwork/org.silenlinux.Welcome.png)
+install(TARGETS silen-welcome DESTINATION libexec/silen)

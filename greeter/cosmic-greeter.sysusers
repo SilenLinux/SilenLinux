@@ -1,0 +1,5 @@
+g video -
+g render -
+u cosmic-greeter - "COSMIC Greeter" /var/lib/cosmic-greeter /usr/bin/nologin
+m cosmic-greeter video
+m cosmic-greeter render

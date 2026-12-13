@@ -1,0 +1,20 @@
+[Unit]
+Description=COSMIC Greeter
+After=systemd-user-sessions.service systemd-sysusers.service systemd-tmpfiles-setup.service cosmic-greeter-daemon.service
+Conflicts=getty@tty1.service
+Wants=cosmic-greeter-daemon.service systemd-sysusers.service systemd-tmpfiles-setup.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/greetd --config /etc/greetd/cosmic-greeter.toml
+IgnoreSIGPIPE=no
+SendSIGHUP=yes
+TimeoutStopSec=30s
+KeyringMode=shared
+Restart=always
+RestartSec=1
+StartLimitBurst=5
+StartLimitInterval=30
+
+[Install]
+WantedBy=multi-user.target

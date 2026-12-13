@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Silen Welcome
+Comment=Discover Silen Linux and its community
+Exec=/usr/libexec/silen/silen-welcome-run
+Icon=org.silenlinux.Welcome
+Terminal=false
+Categories=System;
+StartupNotify=true

@@ -1,0 +1,15 @@
+Silen Installer and Silen Welcome dynamically link to Qt 6. The bundled
+Qt libraries are provided under the GNU LGPL version 3. See LGPL-3,
+GPL-3 and the package copyright notices in this directory.
+
+packages.tsv records the binary and source package versions from the
+build image. Its final column links to the matching Debian source,
+including packaging and patches.
+
+On an installed system, you can replace the libraries and plugins in
+/usr/lib/silen/qt6 with ABI-compatible builds. To try your own Qt
+without replacing system files, run the application directly and set
+LD_LIBRARY_PATH to your library directory and QT_PLUGIN_PATH to its
+plugin directory. Set QT_QPA_PLATFORM=xcb in a COSMIC session.
+The applications are /usr/libexec/silen/silen-installer and
+/usr/libexec/silen/silen-welcome.
