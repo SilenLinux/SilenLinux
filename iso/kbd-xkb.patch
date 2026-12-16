@@ -1,0 +1,25 @@
+--- a/src/xkbsupport.c
++++ b/src/xkbsupport.c
+@@ -133 +133 @@
+-	{ XKEYMAP_MASK_LEVEL3,		NULL,			XKB_KEY_ISO_Level3_Shift,	(1u << KG_ALT) },
++	{ XKEYMAP_MASK_LEVEL3,		NULL,			XKB_KEY_ISO_Level3_Shift,	(1u << KG_ALTGR) },
+@@ -678,0 +679,17 @@
++/* XKB can preserve Ctrl on a letter without giving it a separate level. */
++static void xkeymap_fill_control_letters(int keyvalue[MAX_NR_KEYMAPS])
++{
++	for (int table = 0; table < MAX_NR_KEYMAPS; table++) {
++		const int modifiers = (1 << KG_CTRL) | (1 << KG_ALT) | (1 << KG_ALTGR);
++		const int code = keyvalue[table];
++		const int letter = KVAL(code) | 0x20;
++		const int control_table = table | (1 << KG_CTRL);
++
++		if ((table & modifiers) || keyvalue[control_table] ||
++		    (KTYP(code) != KT_LATIN && KTYP(code) != KT_LETTER) ||
++		    letter < 'a' || letter > 'z')
++			continue;
++		keyvalue[control_table] = K(KT_LATIN, letter & 0x1f);
++	}
++}
++
+@@ -825,0 +843 @@
++			xkeymap_fill_control_letters(keyvalue);

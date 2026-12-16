@@ -28,6 +28,70 @@ build_qt_app() {
     [[ -x "$build/$binary" ]] || die "Qt build did not produce $binary"
     printf '%s\n' "$key" > "$build/inputs"
 }
+stage_console_tools() {
+    local version=2.10.0 digest=6e5ca4f8d76ee9e3a8db700b667f13e12aac9933828a64e1aaad93d26be9b479
+    local xkb_digest=b50339154ec5351fe985cfa874cd3367e1e656b2688a1f23f3ed856fbb94d6f2
+    local source="$work/sources/kbd-$version.tar.xz"
+    local xkb_source="$out/cache/sources/graphics/libxkbcommon-1.13.3.tar.gz"
+    local build="$scratch/kbd-build" payload="$scratch/kbd" key cache
+    key="$( {
+        printf '%s\n' "$digest" "$xkb_digest"
+        sha256sum < "$project/iso/kbd-xkb.patch"
+        sha256sum < "$scratch/root/usr/lib/libxkbcommon.so.0"
+        podman image inspect --format '{{.Id}}' "$image"
+        sed -n '/^stage_console_tools() {$/,/^}$/p' "$project/iso/build.sh"
+    } | sha256sum | cut -d' ' -f1)"
+    cache="$out/cache/kbd-$key.tar"
+    install -d "$payload"
+    if [[ -s "$cache" && -f "$cache.sha256" && "$(cat "$cache.sha256")" == "$(sha256sum < "$cache")" ]]; then
+        tar -xf "$cache" -C "$payload"
+    else
+        if [[ ! -f "$source" || "$(sha256sum < "$source")" != "$digest  -" ]]; then
+            curl -fsSL "https://cdn.kernel.org/pub/linux/utils/kbd/kbd-$version.tar.xz" -o "$scratch/kbd.tar.xz"
+            [[ "$(sha256sum < "$scratch/kbd.tar.xz")" == "$digest  -" ]] || die "kbd source checksum failed"
+            mv -T "$scratch/kbd.tar.xz" "$source"
+        fi
+        if [[ ! -f "$xkb_source" || "$(sha256sum < "$xkb_source")" != "$xkb_digest  -" ]]; then
+            install -d "${xkb_source%/*}"
+            curl -fsSL 'https://codeload.github.com/xkbcommon/libxkbcommon/tar.gz/refs/tags/xkbcommon-1.13.3' \
+                -o "$scratch/xkb.tar.gz"
+            [[ "$(sha256sum < "$scratch/xkb.tar.gz")" == "$xkb_digest  -" ]] || die "libxkbcommon source checksum failed"
+            mv -T "$scratch/xkb.tar.gz" "$xkb_source"
+        fi
+        install -d "$build"
+        tar -xf "$source" --strip-components=1 -C "$build"
+        patch --directory="$build" --strip=1 < "$project/iso/kbd-xkb.patch"
+        tar -xf "$xkb_source" --strip-components=1 -C "$build" --wildcards '*/include/xkbcommon/*.h'
+        cp -L "$scratch/root/usr/lib/libxkbcommon.so.0" "$build/"
+        podman run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
+            --userns=keep-id --user "$(id -u):$(id -g)" -v "$build:/build:rw,z" -w /build "$image" \
+            bash -ec '
+                XKBCOMMON_CFLAGS=-I/build/include XKBCOMMON_LIBS=/build/libxkbcommon.so.0 \
+                    ./configure --prefix=/usr --enable-xkb --disable-vlock --disable-tests --disable-nls \
+                    --without-zstd --without-zlib --without-bzip2 --without-lzma >configure.log
+                make -j"$1" -C src
+            ' _ "$jobs"
+        LD_LIBRARY_PATH="$build" "$build/src/loadkeys" --help 2>&1 | grep -- --xkb-layout >/dev/null
+        install -Dm755 "$build/src/loadkeys" "$payload/usr/bin/loadkeys"
+        install -Dm644 "$build/COPYING" "$payload/usr/share/licenses/kbd/COPYING"
+        tar -cf "$scratch/kbd-cache.tar" -C "$payload" .
+        sha256sum < "$scratch/kbd-cache.tar" > "$scratch/kbd-cache.sha256"
+        mv -T "$scratch/kbd-cache.tar" "$cache"
+        mv -T "$scratch/kbd-cache.sha256" "$cache.sha256"
+    fi
+    cat > "$scratch/kbd.toml" <<META
+name = "kbd"
+version = "$version"
+release = 1
+architecture = "x86_64"
+description = "Linux console keymap loader"
+license = "GPL-2.0-or-later"
+upstream_url = "https://kbd-project.org/"
+depends = ["glibc", "libxkbcommon", "xkeyboard-config"]
+META
+    pack_runtime kbd "$version" "$payload" "$scratch/kbd.toml"
+}
+
 stage_qt_runtime() {
     local runtime="$out/work/qt6-runtime" key
     key="$( { podman image inspect --format '{{.Id}}' "$image"; sed -n '/^stage_qt_runtime() {$/,/^}$/p' "$project/iso/build.sh"; } |
@@ -236,9 +300,9 @@ inputs="$( {
     sha256sum "$project/config/repository.toml" "$project/config/live-packages" "$project/config/base-packages.list" \
         "$project/config/default-desktop.list" "$project/config/mimeapps.list" "${default_packages[@]}" \
         "${live_packages[@]}" "${base_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}" "${nvidia_packages[@]}" \
-        "$out/work/spk" "$project/iso/build.sh" "$project/iso/qt-runtime-notice.txt" "$project/config/fastfetch/"*
+        "$out/work/spk" "$project/iso/build.sh" "$project/iso/kbd-xkb.patch" "$project/iso/qt-runtime-notice.txt" "$project/config/fastfetch/"*
     sha256sum "$project/installer/install-system" "$project/config/installer-packages.list" "${installer_packages[@]}" \
-        "$project/installer/main.cpp" "$project/installer/CMakeLists.txt" \
+        "$project/installer"/*.cpp "$project/installer"/*.h "$project/installer/CMakeLists.txt" \
         "$project/installer/silen-installer.desktop" "$project/installer/silen-installer-run" \
         "$project/installer/artwork/silen.svg" "$project/installer/artwork/installer-pic.png" \
         "$project/welcome/main.cpp" "$project/welcome/CMakeLists.txt" \
@@ -473,6 +537,20 @@ for package in "${installer_packages[@]}"; do
         "$out/work/spk" --root "$scratch/root" get "$package"
     fi
 done
+stage_console_tools
+printf '%s\n' 'KEYMAP=@kernel' > "$scratch/root/etc/vconsole.conf"
+install -d "$scratch/root/usr/share/silen"
+tar -xOf "$glibc_source" "glibc-$glibc_version/localedata/SUPPORTED" |
+    awk '{
+        split($1, entry, "/")
+        if (entry[2] != "UTF-8") next
+        split(entry[1], modifier, "@")
+        sub(/[.]UTF-8$/, "", modifier[1])
+        id = modifier[1] ".UTF-8" (modifier[2] ? "@" modifier[2] : "")
+        source = modifier[1] (modifier[2] ? "@" modifier[2] : "")
+        if (id != "C.UTF-8" && !seen[id]++) print id "\t" source
+    }' > "$scratch/root/usr/share/silen/installer-locales"
+[[ -s "$scratch/root/usr/share/silen/installer-locales" ]] || die "installer locale list is empty"
 install -Dm755 "$project/installer/install-system" "$scratch/root/usr/libexec/silen/install-system"
 install -Dm755 "$installer_bin" "$scratch/root/usr/libexec/silen/silen-installer"
 install -Dm755 "$project/installer/silen-installer-run" "$scratch/root/usr/libexec/silen/silen-installer-run"
