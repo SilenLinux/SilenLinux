@@ -800,9 +800,8 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         f"echo {base64.b64encode(cert).decode()} | base64 -d > /tmp/repo-cert.pem && "
                         f"echo {base64.b64encode(config).decode()} | base64 -d > /tmp/repository.toml && "
                         "sudo -n install -m644 /tmp/repository.toml /etc/spk/repository.toml && "
-                        "SSL_CERT_FILE=/tmp/repo-cert.pem spk sync && "
-                        "spk ls -a && spk search hello && spk info hello && "
                         "sudo -n env SSL_CERT_FILE=/tmp/repo-cert.pem spk sync && "
+                        "spk ls -a && spk search hello && spk info hello && "
                         "sudo -n env SSL_CERT_FILE=/tmp/repo-cert.pem spk get live-probe && "
                         "hello && live-probe && sudo -n spk ls && "
                         "! sudo -n spk rm hello && sudo -n spk rm live-probe && sudo -n spk rm hello && "
@@ -814,7 +813,7 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                         check("sudo -n mv /var/cache/spk /var/cache/spk-fixture && "
                               "sudo -n mv /var/cache/spk-public /var/cache/spk && "
                               "sudo -n mv /etc/spk/public.toml /etc/spk/repository.toml && "
-                              "mv ~/.cache/spk ~/.cache/spk-fixture && spk info neovim", "RESTORE_REPO")
+                              "spk info neovim", "RESTORE_REPO")
                 else:
                     url = f"http://10.0.2.2:{download.server_port}/hello.spk"
                     package_path = quote(f"/tmp/{args.hello_package.name}")

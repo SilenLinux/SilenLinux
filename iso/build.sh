@@ -169,6 +169,8 @@ revision="${revision:-1}"
     die "invalid kernel package selection"
 kernel="$out/packages/linux-$version-$revision-x86_64.spk"
 [[ -f "$kernel" ]] || die "kernel package $kernel is missing"
+kernel_headers="$out/packages/linux-headers-$version-$revision-x86_64.spk"
+[[ -f "$kernel_headers" ]] || die "kernel headers package $kernel_headers is missing"
 wifi_firmware="$("$project/bootstrap/firmware.sh" wifi filename)"
 graphics_firmware="$("$project/bootstrap/firmware.sh" graphics filename)"
 for package in "$wifi_firmware" "$graphics_firmware"; do
@@ -238,7 +240,6 @@ while read -r digest archive || [[ -n "$digest$archive" ]]; do
     package="$out/packages/$archive"
     [[ -f "$package" && ! -L "$package" &&
        "$(sha256sum < "$package")" == "$digest  -" ]] || die "invalid base package $archive"
-    "$out/work/spk" verify "$package" || die "invalid base package $archive"
     base_packages+=("$package")
 done < "$project/config/base-packages.list"
 (("${#base_packages[@]}")) || die "base package list is empty"
@@ -253,6 +254,36 @@ fi
 log="$(mktemp "$out/logs/iso-XXXXXXXX.log")"
 printf 'ISO build log: %s\n' "$log"
 exec > >(tee -a "$log") 2>&1
+
+plan_packages() {
+    local package phase=base
+    local -A base_paths=() profile_paths=()
+    local -a plan=()
+    for package in "${base_packages[@]}"; do base_paths[$package]=1; done
+    for package in "${nvidia_packages[@]}"; do profile_paths[$package]=1; done
+    "$out/work/spk" plan "$out/packages/glibc-$glibc_version-1-x86_64.spk" \
+        "$out/packages/"{zlib-1.3.1,libffi-3.8.3,expat-2.11.0}-1-x86_64.spk \
+        "${base_packages[@]}" "${live_packages[@]}" "$kernel" "$kernel_headers" "$wifi_firmware" "$graphics_firmware" \
+        "${desktop_packages[@]}" "${default_packages[@]}" "${installer_packages[@]}" \
+        "${flatpak_packages[@]}" "${nvidia_packages[@]}" > "$scratch/assembly-plan"
+    mapfile -t plan < "$scratch/assembly-plan"
+    base_packages=()
+    common=()
+    nvidia_packages=()
+    for package in "${plan[@]:4}"; do
+        if [[ -v base_paths[$package] ]]; then
+            [[ "$phase" == base ]] || die "base package ${package##*/} needs a package outside the base manifest"
+            base_packages+=("$package")
+        elif [[ -v profile_paths[$package] ]]; then
+            phase=profile
+            nvidia_packages+=("$package")
+        else
+            [[ "$phase" != profile ]] || die "shared package ${package##*/} needs a profile-specific package"
+            phase=common
+            common+=("$package")
+        fi
+    done
+}
 
 archive=grub-2.14.tar.xz
 signer=BE5C23209ACDDACEB20DB0A28C8189F1988C2166
@@ -441,6 +472,7 @@ META
     pack_base_library zlib 1.3.1 libz.so.1 gz Zlib LICENSE https://zlib.net/
     pack_base_library libffi 3.8.3 libffi.so.8 gz MIT LICENSE https://sourceware.org/libffi/
     pack_base_library expat 2.11.0 libexpat.so.1 xz MIT COPYING https://libexpat.github.io/
+plan_packages
 # Base packages own the previously unmanaged bootstrap files.
 for package in "${base_packages[@]}"; do
     list_package_files "$package" >> "$scratch/base-files"
@@ -497,7 +529,6 @@ chmod 4755 "$scratch/root/usr/bin/sudo"
 for tool in halt poweroff reboot; do
     ln -sfn systemctl "$scratch/root/usr/bin/$tool"
 done
-common=("${live_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}")
 base="$out/cache/live-base.tar"
 base_key="$( {
     hash_tree --exclude=./usr/bin/spk -C "$scratch/root"
@@ -513,8 +544,7 @@ if [[ -f "$base" && ! -L "$base" && -f "$base.sha256" && ! -L "$base.sha256" &&
     install -m755 "$out/work/spk" "$scratch/root/usr/bin/spk"
 else
     # Move only bootstrap copies covered by pinned archives, inside the disposable staging root.
-    for package in "${live_packages[@]}"; do
-        "$out/work/spk" verify "$package"
+    for package in "${live_packages[@]}" "$kernel_headers"; do
         list_package_files "$package" >> "$scratch/live-files"
     done
     python3 - "$scratch" <<'MIGRATE'
@@ -543,19 +573,7 @@ MIGRATE
     { printf '%s\n' "$base_key"; sha256sum < "$scratch/base.tar"; } > "$scratch/base.sha256"
 fi
 install -Dm644 "$project/config/repository.toml" "$scratch/root/etc/spk/repository.toml"
-for package in "${default_packages[@]}"; do
-    "$out/work/spk" --root "$scratch/root" get "$package"
-done
-for package in "${installer_packages[@]}"; do
-    archive="${package##*/}"
-    if ! "$out/work/spk" --root "$scratch/root" ls | grep -Fx "$(sed -E 's/^(.*)-([^-]+-[^-]+)-x86_64\.spk$/\1 \2/' <<< "$archive")" >/dev/null; then
-        "$out/work/spk" --root "$scratch/root" get "$package"
-    fi
-done
 stage_console_tools
-for package in "${flatpak_packages[@]}"; do
-    "$out/work/spk" --root "$scratch/root" get "$package"
-done
 
 completion_version=2.17.0
 completion_sha256=dd9d825e496435fb3beba3ae7bea9f77e821e894667d07431d1d4c8c570b9e58
@@ -687,9 +705,20 @@ if (("${#desktop_packages[@]}")); then
     for program in start-cosmic cosmic-session cosmic-comp cosmic-settings-daemon cosmic-panel \
         cosmic-notifications cosmic-bg cosmic-launcher pop-launcher cosmic-term cosmic-applet-network \
         cosmic-app-list cosmic-applets cosmic-app-library cosmic-workspaces cosmic-osd \
-        cosmic-files cosmic-files-applet cosmic-settings cosmic-randr update-desktop-database cosmic-edit Xwayland pipewire wireplumber wpctl; do
+        cosmic-files cosmic-files-applet cosmic-settings cosmic-randr update-desktop-database cosmic-edit Xwayland \
+        pipewire wireplumber wpctl pactl pw-play pw-record aplay arecord alsaucm getfacl; do
         [[ -x "$scratch/root/usr/bin/$program" ]] || die "desktop packages are missing $program"
     done
+    for file in usr/lib/udev/rules.d/70-uaccess.rules usr/lib/udev/rules.d/73-seat-late.rules \
+        usr/lib/systemd/user/sockets.target.wants/pipewire.socket \
+        usr/lib/systemd/user/sockets.target.wants/pipewire-pulse.socket \
+        usr/lib/systemd/user/pipewire.service.wants/wireplumber.service \
+        usr/lib/spa-0.2/alsa/libspa-alsa.so usr/lib/alsa-lib/libasound_module_pcm_pipewire.so \
+        usr/share/alsa/ucm2/ucm.conf usr/share/dbus-1/system-services/org.freedesktop.RealtimeKit1.service; do
+        [[ -s "$scratch/root/$file" ]] || die "audio stack is missing $file"
+    done
+    grep -q 'RUN{builtin}+="uaccess"' "$scratch/root/usr/lib/udev/rules.d/73-seat-late.rules" ||
+        die "systemd-udev needs active-seat ACL support"
     for id in $(grep -hoE 'com\.system76\.[A-Za-z0-9]+' "$scratch/root"/usr/share/cosmic/com.system76.CosmicPanel.{Panel,Dock}/v1/plugins_* | sort -u); do
         entry="$scratch/root/usr/share/applications/$id.desktop"
         [[ -s "$entry" ]] || die "missing COSMIC panel entry $id"
@@ -730,7 +759,7 @@ if (("${#desktop_packages[@]}")); then
     printf 'render:x:989:silen\n' >> "$scratch/root/etc/group"
     printf 'SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="render", MODE="0660"\n' \
         > "$scratch/root/usr/lib/udev/rules.d/61-silen-render.rules"
-    printf 'g silen-admin -\nm silen silen-admin\nm silen audio\n' \
+    printf 'g silen-admin -\nm silen silen-admin\n' \
         > "$scratch/root/etc/sysusers.d/silen-live.conf"
     install -d "$scratch/root/etc/profile.d" "$scratch/root/etc/systemd/system/getty@tty1.service.d" \
         "$scratch/root/usr/libexec"

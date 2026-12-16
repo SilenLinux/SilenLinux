@@ -2,6 +2,10 @@ fetch https://www.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.
     fbd62a100ab7bb8746ba0661255c3c48185b1e9021507c624da01fbc696330ec sha256sum
 fetch https://www.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.2.tar.xz \
     5a5d5073070cc7e0c7a7a3c6ec2a0e1780850c8b47b3e3892226b93ffcb9cb54 sha256sum
+fetch https://download.savannah.gnu.org/releases/attr/attr-2.5.2.tar.xz \
+    f2e97b0ab7ce293681ab701915766190d607a1dba7fae8a718138150b700a70b sha256sum
+fetch https://download.savannah.gnu.org/releases/acl/acl-2.3.2.tar.xz \
+    97203a72cae99ab89a067fe2210c1cbf052bc492b479eca7d226d9830883b0bd sha256sum
 fetch https://codeload.github.com/systemd/systemd/tar.gz/refs/tags/v262.2 \
     116432ee9dce9bfef4c7da7963c6de41899ab44197f2876ee99545707a5c7c1f sha256sum
 
@@ -91,7 +95,37 @@ fi
 "$sysroot/lib64/ld-linux-x86-64.so.2" --inhibit-cache \
     --library-path "$sysroot/usr/lib" "$sysroot/usr/bin/kmod" --version
 
-if [[ ! -f "$sysroot/.systemd-with-logind" ]]; then
+if [[ ! -f "$sysroot/.attr-source" ]]; then
+    tar -xf /work/sources/attr-2.5.2.tar.xz -C "$scratch"
+    (
+        cd "$scratch/attr-2.5.2"
+        CC="$target-gcc" CFLAGS='-O2 -g0' ./configure --prefix=/usr --libdir=/usr/lib \
+            --host="$target" --build="$(./build-aux/config.guess)" --disable-nls
+        make -j"$jobs"
+        make DESTDIR=/work/attr install
+        install -Dm644 doc/COPYING.LGPL /work/attr/usr/share/licenses/libattr/COPYING.LGPL
+        install -Dm644 doc/COPYING /work/attr/usr/share/licenses/libattr/COPYING
+        cp -a /work/attr/usr/. "$sysroot/usr/"
+    )
+    touch "$sysroot/.attr-source"
+fi
+
+if [[ ! -f "$sysroot/.acl-source" ]]; then
+    tar -xf /work/sources/acl-2.3.2.tar.xz -C "$scratch"
+    (
+        cd "$scratch/acl-2.3.2"
+        CC="$target-gcc" CFLAGS='-O2 -g0' ./configure --prefix=/usr --libdir=/usr/lib \
+            --host="$target" --build="$(./build-aux/config.guess)" --disable-nls
+        make -j"$jobs"
+        make DESTDIR=/work/acl install
+        install -Dm644 doc/COPYING.LGPL /work/acl/usr/share/licenses/libacl/COPYING.LGPL
+        install -Dm644 doc/COPYING /work/acl/usr/share/licenses/libacl/COPYING
+        cp -a /work/acl/usr/. "$sysroot/usr/"
+    )
+    touch "$sysroot/.acl-source"
+fi
+
+if [[ ! -f "$sysroot/.systemd-with-acl" ]]; then
     command -v gperf >/dev/null || { printf 'Rebuild the development image with gperf\n' >&2; exit 1; }
     python3 -c 'import jinja2'
     tar -xf /work/sources/v262.2 -C "$scratch"
@@ -100,10 +134,11 @@ if [[ ! -f "$sysroot/.systemd-with-logind" ]]; then
         -Dmode=release -Dvcs-tag=false -Dauto_features=disabled -Dtranslations=false -Dtests=false \
         -Dman=disabled -Dhtml=disabled -Defi=false -Dtpm=false -Ddefault-dns-over-tls=no \
         -Ddns-over-tls=false -Dnetworkd=true -Dresolve=true -Dlogind=true -Dpam=enabled -Dlibmount=enabled \
-        -Dblkid=enabled -Dkmod=enabled -Dinstall-sysconfdir=true -Dhwdb=false -Dfirstboot=false
+        -Dblkid=enabled -Dkmod=enabled -Dacl=enabled -Dinstall-sysconfdir=true -Dhwdb=false -Dfirstboot=false
     ninja -C "$scratch/build" -j"$jobs"
-    DESTDIR="$sysroot" meson install -C "$scratch/build" --no-rebuild
-    touch "$sysroot/.systemd-with-logind"
+    DESTDIR=/work/systemd-acl meson install -C "$scratch/build" --no-rebuild
+    cp -a /work/systemd-acl/. "$sysroot/"
+    touch "$sysroot/.systemd-with-logind" "$sysroot/.systemd-with-acl"
 fi
 "$sysroot/lib64/ld-linux-x86-64.so.2" --inhibit-cache \
     --library-path "$sysroot/usr/lib/systemd:$sysroot/usr/lib" "$sysroot/usr/lib/systemd/systemd" --version

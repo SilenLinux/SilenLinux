@@ -2,17 +2,21 @@
 
 SPK installs binary packages. Run `spk verify ./NAME.spk` to check a local
 archive and `sudo spk get ./NAME.spk` to install it on Silen. `sudo spk ls`
-lists registered packages and `sudo spk rm NAME` removes a package. The
-live image registers the glibc runtime, kernel and firmware. Other base
-packages still need inventory. Live-session changes are temporary.
+lists registered packages and `sudo spk rm NAME` removes a package.
+Live-session changes are temporary.
 
-Silen uses one rolling package repository. `core`, `extra` and `desktop`
-organize the [source recipes](https://github.com/SilenLinux/packages).
-Published binaries will have hashes recorded in signed repository
-metadata. SPK parses the index as data and verifies its Ed25519 signature
-before using it. `spk index` checks published assets over HTTPS before
-signing the index. The official repository and full system upgrades are
-still pending.
+Silen has main and testing branches with separate signed metadata and shared
+package archives. Main is the default. Run `spk branch` to see the active
+branch and `sudo spk branch testing` to switch. Run `sudo spk sync` to
+refresh the branch index before searching, installing or updating.
+`sudo spk get NAME --branch testing` uses that branch for a single
+request. `sudo spk update` upgrades packages from the synced active
+branch. Kernel upgrades require a coordinated bootloader and initramfs
+update.
+
+The `core`, `extra` and `desktop` directories organize the package
+recipes. SPK checks the Ed25519 signature on the index and the SHA-256
+of the selected archive before installation.
 
 See [SPK](https://github.com/SilenLinux/spk) for CLI usage and the archive
 format. Contributors can build with `spk build` on x86_64 Linux using

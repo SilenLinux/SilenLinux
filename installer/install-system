@@ -375,7 +375,7 @@ fi
 grep -q '^silen-admin:' "$root/etc/group" || chroot "$root" groupadd silen-admin ||
     die 'The administrator group could not be created'
 groups=silen-admin
-for group in audio video render; do
+for group in video render; do
     if grep -q "^$group:" "$root/etc/group"; then groups+=",$group"; fi
 done
 chroot "$root" useradd -m -U -G "$groups" -s /usr/bin/bash "$user" ||

@@ -19,7 +19,7 @@ Keep Silen simple and natural.
 - Latest stable Linux kernel, GRUB and dracut.
 - NetworkManager, PipeWire, WirePlumber, Mesa, Wayland and COSMIC.
 - SPK is written in Go. The graphical installer is Qt6 and C++.
-- One official rolling package repository. No stable or testing channels.
+- One official rolling package repository with main and testing branches.
 - The installed system must not rely on Fedora or another distribution.
 
 ## Code
