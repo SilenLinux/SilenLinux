@@ -12,6 +12,10 @@ hash_tree() {
     tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner "$@" -cf - . |
         sha256sum | cut -d' ' -f1
 }
+list_package_files() {
+    "$root/usr/lib/ld-linux-x86-64.so.2" --library-path "$root/usr/lib" \
+        "$root/usr/bin/zstd" -dc -- "$1" | tar -tf -
+}
 build_qt_app() {
     local src="$1" build="$2" binary="$3" key
     key="$( { hash_tree -C "$src"; podman image inspect --format '{{.Id}}' "$image"; } |
@@ -154,6 +158,8 @@ grep -Eq '^ID=(silen|"silen")$' "$root/usr/lib/os-release" && ! grep -q '^ID_LIK
 [[ -x "$out/work/spk" ]] || die "the pinned SPK binary is missing"
 [[ -x "$root/usr/bin/dracut" ]] ||
     die "the independent root does not contain Dracut and its runtime dependencies"
+[[ -x "$root/usr/lib/ld-linux-x86-64.so.2" && -x "$root/usr/bin/zstd" ]] ||
+    die "the independent root does not contain the loader and zstd needed to list packages"
 read -r glibc_version < "$out/work/bootstrap/glibc-version" || die "missing glibc build version"
 [[ "$glibc_version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "invalid glibc version"
 [[ -f "$out/work/kernel/selected" ]] || die "no kernel selected by the build controller"
@@ -428,7 +434,7 @@ META
     pack_base_library expat 2.11.0 libexpat.so.1 xz MIT COPYING https://libexpat.github.io/
 # Base packages own the previously unmanaged bootstrap files.
 for package in "${base_packages[@]}"; do
-    tar --zstd -tf "$package" >> "$scratch/base-files"
+    list_package_files "$package" >> "$scratch/base-files"
 done
 python3 - "$scratch" <<'MIGRATE_BASE'
 from pathlib import Path
@@ -500,7 +506,7 @@ else
     # Move only bootstrap copies covered by pinned archives, inside the disposable staging root.
     for package in "${live_packages[@]}"; do
         "$out/work/spk" verify "$package"
-        tar --zstd -tf "$package" >> "$scratch/live-files"
+        list_package_files "$package" >> "$scratch/live-files"
     done
     python3 - "$scratch" <<'MIGRATE'
 from pathlib import Path
