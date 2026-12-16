@@ -330,8 +330,10 @@ for setting in "$locale" "$language"; do
     find "$work/region/$setting" -type d -exec chmod 0755 '{}' +
     cp -a "$work/region/$setting" "$root/usr/lib/locale/"
 done
-printf 'KEYMAP=/etc/silen-console.map\n' > "$root/etc/vconsole.conf"
-install -m644 "$work/region/silen.map" "$root/etc/silen-console.map"
+console_keymap=$layout${variant:+-$variant}
+printf 'KEYMAP=%s\nXKBLAYOUT=%s\nXKBVARIANT=%s\n' "$console_keymap" "$layout" "$variant" \
+    > "$root/etc/vconsole.conf"
+install -Dm644 "$work/region/silen.map" "$root/usr/share/keymaps/xkb/$console_keymap.map"
 cosmic_config="$root/usr/local/share/cosmic/com.system76.CosmicComp/v1"
 install -d -m755 "$cosmic_config"
 printf '(rules: "evdev", model: "", layout: "%s", variant: "%s", options: None)\n' "$layout" "$variant" \
