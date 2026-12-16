@@ -194,7 +194,10 @@ for fd in disk seq confirmation user host layout variant zone language locale pa
     IFS= read -r -d '' "$fd" || die 'The install request is incomplete'
 done
 [[ $confirmation == "ERASE $disk" ]] || die 'Disk erase confirmation does not match'
-[[ $user =~ ^[a-z_][a-z0-9_-]{0,30}$ && $user != root ]] || die 'Invalid username'
+[[ $user =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || die 'Invalid username'
+case "$user" in
+    root|silen|flatpak|polkitd|silen-admin) die 'The username is reserved by the system' ;;
+esac
 [[ $host =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] || die 'Invalid hostname'
 [[ $layout =~ ^[a-zA-Z0-9_-]+$ && $variant =~ ^[a-zA-Z0-9_-]*$ ]] || die 'Invalid keyboard layout'
 [[ $language =~ ^[a-zA-Z0-9_.@-]+$ && $locale =~ ^[a-zA-Z0-9_.@-]+$ ]] || die 'Invalid locale'
@@ -212,7 +215,7 @@ if ! reason=$(disk_reason "$disk" "$seq" "$boot"); then
     die "The selected disk is unavailable: $reason"
 fi
 
-step 'Verifying the offline system'
+step 'Verifying the installation image'
 for tool in parted mkfs.fat mkfs.ext4 udevadm tar blkid mount umount chroot cmp diff; do
     command -v "$tool" >/dev/null || die "Installer image is missing $tool"
 done
@@ -345,7 +348,7 @@ install -m644 /dev/null "$root/etc/machine-id"
 rm -f "$root"/{var/lib/dbus/machine-id,var/lib/systemd/random-seed}
 rm -f "$root"/etc/systemd/system/getty@tty1.service.d/live-autologin.conf \
       "$root"/usr/libexec/silen-live-getty "$root"/etc/tmpfiles.d/silen-home.conf \
-      "$root"/etc/sysusers.d/silen-audio.conf
+      "$root"/etc/sysusers.d/silen-live.conf
 rm -f "$root"/usr/share/applications/silen-installer.desktop "$root"/usr/libexec/silen/install-system \
       "$root"/usr/libexec/silen/silen-installer "$root"/usr/libexec/silen/silen-installer-run \
       "$root"/usr/share/icons/hicolor/scalable/apps/silen.svg \

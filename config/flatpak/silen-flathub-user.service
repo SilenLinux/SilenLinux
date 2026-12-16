@@ -1,0 +1,13 @@
+[Unit]
+Description=Set up Flathub for the user
+ConditionUser=!root
+ConditionPathExists=!%S/silen-flatpak/flathub-configured
+
+[Service]
+Type=oneshot
+StateDirectory=silen-flatpak
+ExecStart=/usr/bin/flatpak --user remote-add --if-not-exists flathub /usr/share/flatpak/remotes.d/flathub.flatpakrepo
+ExecStartPost=/usr/bin/touch %S/silen-flatpak/flathub-configured
+
+[Install]
+WantedBy=default.target

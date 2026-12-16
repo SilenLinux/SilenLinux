@@ -75,7 +75,7 @@ QString stepName(int index)
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 {
-    setWindowTitle(QStringLiteral("Install Silen Linux"));
+    setWindowTitle(QStringLiteral("Silen Linux Installer"));
     setWindowIcon(QIcon(QStringLiteral(":/artwork/installer-pic.png")));
     setMinimumSize(560, 400);
     if (auto *screen = QGuiApplication::primaryScreen()) {
@@ -129,7 +129,7 @@ void MainWindow::buildUi()
     brandText->setSpacing(0);
     auto *brandTitle = new QLabel(QStringLiteral("Silen"));
     brandTitle->setObjectName(QStringLiteral("BrandTitle"));
-    m_brandSub = new QLabel(QStringLiteral("Linux installer"));
+    m_brandSub = new QLabel(QStringLiteral("Linux Installer"));
     m_brandSub->setObjectName(QStringLiteral("BrandSub"));
     brandText->addWidget(brandTitle);
     brandText->addWidget(m_brandSub);
@@ -158,12 +158,9 @@ void MainWindow::buildUi()
     }
     side->addStretch();
 
-    auto *offline = new QLabel(QStringLiteral("Offline installation"));
-    offline->setObjectName(QStringLiteral("BrandSub"));
-    auto *warning = new QLabel(QStringLiteral("The selected disk is erased."));
+    auto *warning = new QLabel(QStringLiteral("Installation erases the selected disk."));
     warning->setObjectName(QStringLiteral("Hint"));
     warning->setWordWrap(true);
-    side->addWidget(offline);
     side->addWidget(warning);
     layout->addWidget(m_sidebar);
 
@@ -337,7 +334,7 @@ void MainWindow::updateHeader()
     case RegionIndex: m_footerNote->setText(QStringLiteral("Step 2 of 7")); break;
     case StorageIndex: m_footerNote->setText(QStringLiteral("Step 3 of 7")); break;
     case AccountIndex: m_footerNote->setText(QStringLiteral("Step 4 of 7")); break;
-    case ReviewIndex: m_footerNote->setText(QStringLiteral("Step 5 of 7. Install erases the selected disk.")); break;
+    case ReviewIndex: m_footerNote->setText(QStringLiteral("Step 5 of 7. Installation erases the selected disk.")); break;
     case ProgressIndex: m_footerNote->setText(QStringLiteral("Step 6 of 7. Do not power off the computer.")); break;
     default: m_footerNote->setText(QStringLiteral("Remove the installation medium before rebooting.")); break;
     }

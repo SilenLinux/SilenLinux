@@ -200,10 +200,11 @@ read_release_packages() {
     local list="$1" tag digest archive package tmp
     while read -r tag digest archive || [[ -n "$tag$digest$archive" ]]; do
         [[ -z "$tag$digest$archive" ]] && continue
-        [[ "$tag" =~ ^packages-[0-9.]+$ && "$digest" =~ ^[0-9a-f]{64}$ &&
+        [[ "$tag" =~ ^(packages-[0-9.]+|index-[0-9]+|local)$ && "$digest" =~ ^[0-9a-f]{64}$ &&
            "$archive" =~ ^[a-z0-9][a-z0-9+_.-]+-x86_64\.spk$ ]] || die "invalid package entry in $list"
         package="$out/packages/$archive"
         if [[ ! -f "$package" ]]; then
+            [[ "$tag" != local ]] || die "stage the existing $archive in out/packages"
             tmp="$(mktemp "$out/packages/live-XXXXXXXX")"
             if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 -o "$tmp" \
                 "https://github.com/SilenLinux/packages/releases/download/$tag/$archive" ||
@@ -226,6 +227,9 @@ default_packages=("${release_packages[@]}")
 release_packages=()
 read_release_packages "$project/config/installer-packages.list"
 installer_packages=("${release_packages[@]}")
+release_packages=()
+read_release_packages "$project/config/flatpak/packages.list"
+flatpak_packages=("${release_packages[@]}")
 base_packages=()
 while read -r digest archive || [[ -n "$digest$archive" ]]; do
     [[ -z "$digest" && -z "$archive" ]] && continue
@@ -323,6 +327,11 @@ inputs="$( {
         "$installer_bin" "$welcome_bin" "$greetd_bin" \
         "$greeter_dir/cosmic-greeter" "$greeter_dir/cosmic-greeter-daemon"
     hash_tree -C "$out/work/qt6-runtime"
+    hash_tree -C "$project/config/flatpak"
+    hash_tree -C "$project/config/cursor"
+    sha256sum "$project/iso/build-cursor.py"
+    hash_tree -C "$project/wallpapers"
+    sha256sum "${flatpak_packages[@]}" "$project/config/bash/bash.bashrc" "$project/config/desktop-environment.conf"
     sha256sum "$out/work/bootstrap/glibc-version"
     hash_tree -C "$work/grub"
     podman image inspect --format '{{.Id}}' "$image"
@@ -544,6 +553,85 @@ for package in "${installer_packages[@]}"; do
     fi
 done
 stage_console_tools
+for package in "${flatpak_packages[@]}"; do
+    "$out/work/spk" --root "$scratch/root" get "$package"
+done
+
+completion_version=2.17.0
+completion_sha256=dd9d825e496435fb3beba3ae7bea9f77e821e894667d07431d1d4c8c570b9e58
+completion_source="$out/cache/bash-completion-$completion_version.tar.xz"
+if [[ ! -f "$completion_source" ]]; then
+    curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 \
+        "https://github.com/scop/bash-completion/releases/download/$completion_version/${completion_source##*/}" \
+        -o "$scratch/bash-completion.tar.xz"
+    [[ "$(sha256sum < "$scratch/bash-completion.tar.xz")" == "$completion_sha256  -" ]] ||
+        die "bash-completion source checksum failed"
+    mv -T "$scratch/bash-completion.tar.xz" "$completion_source"
+fi
+[[ "$(sha256sum < "$completion_source")" == "$completion_sha256  -" ]] ||
+    die "bash-completion source checksum failed"
+mkdir "$scratch/completion-source" "$scratch/completion"
+tar -xf "$completion_source" -C "$scratch/completion-source" --strip-components=1
+(
+    cd -- "$scratch/completion-source"
+    ./configure --prefix=/usr --sysconfdir=/etc > "$scratch/bash-completion-configure.log"
+    make -s DESTDIR="$scratch/completion" install
+)
+install -Dm644 "$scratch/completion-source/COPYING" "$scratch/completion/usr/share/licenses/bash-completion/COPYING"
+cat > "$scratch/bash-completion.toml" <<META
+name = "bash-completion"
+version = "$completion_version"
+release = 1
+architecture = "x86_64"
+description = "Programmable completion for Bash"
+license = "GPL-2.0-or-later"
+upstream_url = "https://github.com/scop/bash-completion"
+depends = ["bash"]
+META
+pack_runtime bash-completion "$completion_version" "$scratch/completion" "$scratch/bash-completion.toml"
+install -Dm644 "$project/config/bash/bash.bashrc" "$scratch/root/etc/bash.bashrc"
+
+wallpapers="$scratch/wallpapers"
+install -d "$wallpapers/usr/share/backgrounds/silen" "$wallpapers/usr/share/licenses/silen-wallpapers"
+find "$project/wallpapers" -maxdepth 1 -type f ! -name LICENSE ! -name README.md -exec \
+    install -m644 -t "$wallpapers/usr/share/backgrounds/silen" -- '{}' +
+install -m644 "$project/wallpapers/"{LICENSE,README.md} "$wallpapers/usr/share/licenses/silen-wallpapers/"
+cat > "$scratch/silen-wallpapers.toml" <<'META'
+name = "silen-wallpapers"
+version = "1.0"
+release = 1
+architecture = "x86_64"
+description = "Silen Linux desktop wallpapers"
+license = "CC-BY-4.0"
+upstream_url = "https://github.com/SilenLinux/SilenLinux"
+META
+pack_runtime silen-wallpapers 1.0 "$wallpapers" "$scratch/silen-wallpapers.toml"
+
+install -Dm644 "$project/config/flatpak/flathub.flatpakrepo" \
+    "$scratch/root/usr/share/flatpak/remotes.d/flathub.flatpakrepo"
+install -d "$scratch/root/var/lib/flatpak"
+podman run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
+    -v "$scratch/root/var/lib/flatpak:/var/lib/flatpak:rw,z" --rootfs "$scratch/root:O" \
+    /usr/bin/flatpak --system remotes --columns=name | grep -Fx flathub
+install -Dm644 "$project/config/flatpak/tmpfiles.conf" "$scratch/root/usr/lib/tmpfiles.d/silen-flatpak.conf"
+install -Dm644 "$project/config/flatpak/user-tmpfiles.conf" "$scratch/root/usr/share/user-tmpfiles.d/silen-flatpak.conf"
+install -Dm644 "$project/config/flatpak/silen-flathub-user.service" \
+    "$scratch/root/usr/lib/systemd/user/silen-flathub-user.service"
+install -d "$scratch/root/usr/lib/systemd/user/default.target.wants"
+ln -s ../silen-flathub-user.service \
+    "$scratch/root/usr/lib/systemd/user/default.target.wants/silen-flathub-user.service"
+install -Dm644 "$project/config/desktop-environment.conf" "$scratch/root/usr/lib/environment.d/60-silen-desktop.conf"
+cursor="$scratch/root/usr/share/icons/default"
+install -Dm644 "$project/config/cursor/index.theme" "$cursor/index.theme"
+install -d "$cursor/cursors"
+python3 "$project/iso/build-cursor.py" "$project/config/cursor/default.rgba" "$cursor/cursors/left_ptr"
+ln -s left_ptr "$cursor/cursors/default"
+ln -s left_ptr "$cursor/cursors/arrow"
+install -Dm644 "$project/config/cursor/60_silen_cursor.gschema.override" \
+    "$scratch/root/usr/share/glib-2.0/schemas/60_silen_cursor.gschema.override"
+install -d "$scratch/root/etc/systemd/system/sockets.target.wants"
+ln -s /usr/lib/systemd/system/polkit-agent-helper.socket \
+    "$scratch/root/etc/systemd/system/sockets.target.wants/polkit-agent-helper.socket"
 printf '%s\n' 'KEYMAP=@kernel' > "$scratch/root/etc/vconsole.conf"
 install -d "$scratch/root/usr/share/silen"
 tar -xOf "$glibc_source" "glibc-$glibc_version/localedata/SUPPORTED" |
@@ -642,7 +730,8 @@ if (("${#desktop_packages[@]}")); then
     printf 'render:x:989:silen\n' >> "$scratch/root/etc/group"
     printf 'SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="render", MODE="0660"\n' \
         > "$scratch/root/usr/lib/udev/rules.d/61-silen-render.rules"
-    printf 'm silen audio\n' > "$scratch/root/etc/sysusers.d/silen-audio.conf"
+    printf 'g silen-admin -\nm silen silen-admin\nm silen audio\n' \
+        > "$scratch/root/etc/sysusers.d/silen-live.conf"
     install -d "$scratch/root/etc/profile.d" "$scratch/root/etc/systemd/system/getty@tty1.service.d" \
         "$scratch/root/usr/libexec"
     cat > "$scratch/root/etc/systemd/system/getty@tty1.service.d/live-autologin.conf" <<'GETTY'

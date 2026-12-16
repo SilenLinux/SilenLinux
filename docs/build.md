@@ -44,6 +44,9 @@ live under `/usr/share/cosmic`. User settings take precedence.
 All profiles use `config/repository.toml` for the official signed index.
 The build fetches missing archives pinned in `config/live-packages` and
 checks their SHA-256 digests before installing them through SPK.
+For Flatpak, stage the cached Duktape, Polkit and Flatpak helper archives
+marked `local` in `config/flatpak/packages.list` under `out/packages/`.
+The builder checks their digests and fetches the published dependencies.
 
 The graphics packages use the independent Silen toolchain. The NVIDIA
 userspace libraries come from the vendor.

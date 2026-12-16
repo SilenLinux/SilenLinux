@@ -56,8 +56,10 @@ QString validateUsername(const QString &username)
         return QStringLiteral("Enter a username.");
     if (!pattern.match(username).hasMatch())
         return QStringLiteral("Use lowercase letters, digits, underscores and hyphens. Start with a letter or underscore.");
-    if (username == QStringLiteral("root") || username == QStringLiteral("silen"))
-        return QStringLiteral("That username is reserved by the live system.");
+    if (username == QStringLiteral("root") || username == QStringLiteral("silen") ||
+        username == QStringLiteral("flatpak") || username == QStringLiteral("polkitd") ||
+        username == QStringLiteral("silen-admin"))
+        return QStringLiteral("That username is reserved by the system.");
     return {};
 }
 

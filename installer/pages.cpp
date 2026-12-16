@@ -145,14 +145,8 @@ WelcomePage::WelcomePage(QWidget *parent) : Page(parent)
 {
     contentLayout()->addWidget(new ArtworkLabel(QPixmap(QStringLiteral(":/artwork/installer-pic.png"))));
 
-    auto *tagline = new QLabel(QStringLiteral("Reliable by default. Powerful when you want it."));
-    tagline->setWordWrap(true);
-    tagline->setStyleSheet(QStringLiteral("color: #8fb0cf; font-size: 16px;"));
-    contentLayout()->addWidget(tagline);
-
     auto *intro = new QLabel(
-        QStringLiteral("This installer writes the complete Silen Linux system to a disk. "
-                       "It works offline and uses the verified system image on this medium."));
+        QStringLiteral("Install Silen Linux from this drive. No internet connection is required."));
     intro->setWordWrap(true);
     contentLayout()->addWidget(intro);
 
@@ -160,8 +154,8 @@ WelcomePage::WelcomePage(QWidget *parent) : Page(parent)
     const QStringList features{
         QStringLiteral("COSMIC desktop with Files, Edit, Terminal, Settings and the Silen Welcome app"),
         QStringLiteral("Firefox, NetworkManager and PipeWire audio"),
-        QStringLiteral("The signed Silen package repository and SPK"),
-        QStringLiteral("A guided account with password-based sudo")};
+        QStringLiteral("SPK with the signed Silen package repository"),
+        QStringLiteral("Flatpak with Flathub")};
     for (const auto &feature : features) {
         auto *label = new QLabel(QStringLiteral("- ") + feature);
         label->setWordWrap(true);
@@ -553,7 +547,7 @@ AccountPage::AccountPage(QWidget *parent) : Page(parent)
     form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
 
     m_username = new QLineEdit;
-    m_username->setPlaceholderText(QStringLiteral("for example avren"));
+    m_username->setPlaceholderText(QStringLiteral("Enter your username"));
     m_username->setMaxLength(31);
     m_hostname = new QLineEdit(QStringLiteral("silen"));
     m_hostname->setMaxLength(63);
