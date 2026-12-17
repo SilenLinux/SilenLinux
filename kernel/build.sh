@@ -105,24 +105,36 @@ url="https://cdn.kernel.org/pub/linux/kernel/v${version%%.*}.x"
 download "$url/$archive.xz" "$work/sources/$archive.xz"
 download "$url/$archive.sign" "$work/sources/$archive.sign"
 
-build="$(mktemp -d "$work/build-$version-XXXXXXXX")"
+build="$work/build-$version"
+if [[ ! -d "$build/linux-$version" ]]; then
+    old_parent="$(for candidate in "$work"/build-"$version"-*/linux-"$version"; do
+        [[ -d "$candidate" ]] && stat -c '%Y %n' "${candidate%/linux-$version}"
+    done | sort -nr | head -n1 | cut -d' ' -f2-)"
+    if [[ -n "$old_parent" && ! -e "$build" ]]; then
+        mv -T -- "$old_parent" "$build"
+    fi
+fi
+install -d -m 700 "$build" "$build/gnupg"
+rm -rf -- "$build/linux" "$build/linux-headers"
+rm -f -- "$build/release"
 trap 'printf "Kernel build files: %s\n" "$build"' ERR
-mkdir -m 700 "$build/gnupg"
-gpg=(gpg --no-options --homedir "$build/gnupg" --batch)
-keys=(647F28654894E3BD457199BE38DBBDC86092693E E27E5D8A3403A2EF66873BBCDEA66FF797772CDC)
-signer="$("${gpg[@]}" --list-packets "$work/sources/$archive.sign" |
-    sed -n 's/.*issuer fpr v4 \([0-9A-F]\{40\}\)).*/\1/p' | head -n1)"
-case "$signer" in
-    "${keys[0]}"|"${keys[1]}") ;;
-    *) die "unknown kernel release signer: $signer" ;;
-esac
-download "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$signer" "$work/sources/key-$signer.asc"
-"${gpg[@]}" --import "$work/sources/key-$signer.asc"
-"${gpg[@]}" --export "$signer" > "$build/gnupg/trusted.gpg"
-xz -dc -- "$work/sources/$archive.xz" > "$build/$archive"
-gpgv --homedir "$build/gnupg" --keyring trusted.gpg --status-fd 1 \
-    "$work/sources/$archive.sign" "$build/$archive" |
-    awk -v expected="$signer" '$2 == "VALIDSIG" && $NF == expected {valid=1} END {exit !valid}'
+if [[ ! -d "$build/linux-$version" ]]; then
+    gpg=(gpg --no-options --homedir "$build/gnupg" --batch)
+    keys=(647F28654894E3BD457199BE38DBBDC86092693E E27E5D8A3403A2EF66873BBCDEA66FF797772CDC)
+    signer="$("${gpg[@]}" --list-packets "$work/sources/$archive.sign" |
+        sed -n 's/.*issuer fpr v4 \([0-9A-F]\{40\}\)).*/\1/p' | head -n1)"
+    case "$signer" in
+        "${keys[0]}"|"${keys[1]}") ;;
+        *) die "unknown kernel release signer: $signer" ;;
+    esac
+    download "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$signer" "$work/sources/key-$signer.asc"
+    "${gpg[@]}" --import "$work/sources/key-$signer.asc"
+    "${gpg[@]}" --export "$signer" > "$build/gnupg/trusted.gpg"
+    xz -dc -- "$work/sources/$archive.xz" > "$build/$archive"
+    gpgv --homedir "$build/gnupg" --keyring trusted.gpg --status-fd 1 \
+        "$work/sources/$archive.sign" "$build/$archive" |
+        awk -v expected="$signer" '$2 == "VALIDSIG" && $NF == expected {valid=1} END {exit !valid}'
+fi
 
 cp -- "$project/kernel/config" "$build/config"
 [[ "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || die "rootless Podman is required"
@@ -133,8 +145,10 @@ set -euo pipefail
 version="$1"
 jobs="$2"
 package_release="$3"
-tar -xf "linux-$version.tar"
-rm -- "linux-$version.tar"
+if [[ ! -d "linux-$version" ]]; then
+    tar -xf "linux-$version.tar"
+fi
+rm -f -- "linux-$version.tar"
 cd "linux-$version"
 
 make KCONFIG_ALLCONFIG=/build/config allnoconfig
@@ -208,5 +222,5 @@ done
 } > "$build/packages.sha256"
 mv -T -- "$build/packages.sha256" "$stamp"
 select_kernel
-if [[ "${SILEN_KEEP_WORK:-0}" == 0 ]]; then rm -rf -- "$build"; fi
+printf 'Kernel build tree: %s\n' "$build"
 printf 'Packages saved in %s\n' "$out/packages"
