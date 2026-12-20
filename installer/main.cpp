@@ -9,7 +9,7 @@ int main(int argc, char **argv)
     app.setApplicationName(QStringLiteral("Silen Installer"));
     app.setApplicationVersion(QStringLiteral("1.0"));
     app.setDesktopFileName(QStringLiteral("silen-installer"));
-    app.setWindowIcon(QIcon(QStringLiteral(":/artwork/installer-pic.png")));
+    app.setWindowIcon(QIcon(QStringLiteral(":/artwork/silen-icon.png")));
 
     MainWindow window;
     window.show();

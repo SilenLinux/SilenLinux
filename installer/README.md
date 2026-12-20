@@ -11,12 +11,12 @@ license texts and replacement instructions in
 ```sh
 cmake -S installer -B out/installer/ui
 cmake --build out/installer/ui -j2
-QT_QPA_PLATFORM=offscreen out/installer/ui/silen-installer --preview
+QT_QPA_PLATFORM=offscreen out/installer/ui/silen-installer
 bash installer/test-extraction.sh
 ```
 
-Every normal image includes the installer and the "Install Silen Linux"
-launcher. It opens on the live desktop and runs the offline backend
+The live desktop opens Install Silen once per session. The application
+launcher can reopen it. The installer runs the backend
 `install-system` through sudo in a private mount namespace.
 
 The backend writes GPT, a FAT32 EFI system partition and an ext4 root, then

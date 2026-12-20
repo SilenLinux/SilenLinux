@@ -342,10 +342,11 @@ inputs="$( {
         "$project/config/default-desktop.list" "$project/config/mimeapps.list" "${default_packages[@]}" \
         "${live_packages[@]}" "${base_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}" "${nvidia_packages[@]}" \
         "$out/work/spk" "$project/iso/build.sh" "$project/iso/kbd-xkb.patch" "$project/iso/qt-runtime-notice.txt" "$project/config/fastfetch/"*
+    sha256sum "$project/installer/silen-installer-autostart.desktop"
     sha256sum "$project/installer/install-system" "$project/config/installer-packages.list" "${installer_packages[@]}" \
         "$project/installer"/*.cpp "$project/installer"/*.h "$project/installer/CMakeLists.txt" \
         "$project/installer/silen-installer.desktop" "$project/installer/silen-installer-run" \
-        "$project/installer/artwork/silen.svg" "$project/installer/artwork/installer-pic.png" \
+        "$project/installer/artwork/silen.svg" "$project/installer/artwork/silen-icon.png" \
         "$project/welcome/main.cpp" "$project/welcome/CMakeLists.txt" \
         "$project/welcome/org.silenlinux.Welcome.desktop" \
         "$project/welcome/org.silenlinux.Welcome.autostart.desktop" \
@@ -667,6 +668,7 @@ install -Dm755 "$project/installer/install-system" "$scratch/root/usr/libexec/si
 install -Dm755 "$installer_bin" "$scratch/root/usr/libexec/silen/silen-installer"
 install -Dm755 "$project/installer/silen-installer-run" "$scratch/root/usr/libexec/silen/silen-installer-run"
 install -Dm644 "$project/installer/silen-installer.desktop" "$scratch/root/usr/share/applications/silen-installer.desktop"
+install -Dm644 "$project/installer/silen-installer-autostart.desktop" "$scratch/root/etc/xdg/autostart/silen-installer.desktop"
 install -Dm644 "$project/installer/artwork/silen.svg" "$scratch/root/usr/share/icons/hicolor/scalable/apps/silen.svg"
 install -Dm755 "$welcome_bin" "$scratch/root/usr/libexec/silen/silen-welcome"
 install -Dm755 "$project/welcome/silen-welcome-run" "$scratch/root/usr/libexec/silen/silen-welcome-run"

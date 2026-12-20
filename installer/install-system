@@ -349,7 +349,8 @@ rm -f "$root"/{var/lib/dbus/machine-id,var/lib/systemd/random-seed}
 rm -f "$root"/etc/systemd/system/getty@tty1.service.d/live-autologin.conf \
       "$root"/usr/libexec/silen-live-getty "$root"/etc/tmpfiles.d/silen-home.conf \
       "$root"/etc/sysusers.d/silen-live.conf
-rm -f "$root"/usr/share/applications/silen-installer.desktop "$root"/usr/libexec/silen/install-system \
+rm -f "$root"/etc/xdg/autostart/silen-installer.desktop \
+      "$root"/usr/share/applications/silen-installer.desktop "$root"/usr/libexec/silen/install-system \
       "$root"/usr/libexec/silen/silen-installer "$root"/usr/libexec/silen/silen-installer-run \
       "$root"/usr/share/icons/hicolor/scalable/apps/silen.svg \
       "$root"/etc/profile.d/silen-cosmic.sh

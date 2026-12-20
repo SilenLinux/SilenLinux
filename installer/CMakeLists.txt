@@ -18,7 +18,7 @@ qt_add_executable(silen-installer
 target_compile_features(silen-installer PRIVATE cxx_std_20)
 target_compile_options(silen-installer PRIVATE -Wall -Wextra)
 target_link_libraries(silen-installer PRIVATE Qt6::Widgets)
-qt_add_resources(silen-installer artwork PREFIX "/" FILES artwork/installer-pic.png artwork/silen.svg)
+qt_add_resources(silen-installer artwork PREFIX "/" FILES artwork/silen-icon.png artwork/silen.svg)
 install(TARGETS silen-installer DESTINATION bin)
 install(PROGRAMS install-system DESTINATION libexec/silen)
 install(FILES silen-installer.desktop DESTINATION share/applications)

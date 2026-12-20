@@ -13,8 +13,7 @@
 #include <QIcon>
 #include <QLabel>
 #include <QMessageBox>
-#include <QPainter>
-#include <QPainterPath>
+#include <QPixmap>
 #include <QProcess>
 #include <QPushButton>
 #include <QScreen>
@@ -25,39 +24,6 @@
 #include <QVBoxLayout>
 
 namespace {
-class LogoWidget : public QWidget {
-public:
-    explicit LogoWidget(QWidget *parent = nullptr) : QWidget(parent)
-    {
-        setFixedSize(34, 34);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const qreal scale = qMin(width(), height()) / 24.0;
-        painter.scale(scale, scale);
-        QPen pen(QColor(QStringLiteral("#adc7e2")));
-        pen.setWidthF(1.65);
-        pen.setCapStyle(Qt::RoundCap);
-        pen.setJoinStyle(Qt::RoundJoin);
-        painter.setPen(pen);
-        QPainterPath path;
-        path.moveTo(20, 6);
-        path.lineTo(9, 6);
-        path.lineTo(5, 10);
-        path.lineTo(15, 14);
-        path.lineTo(11, 18);
-        path.lineTo(2, 18);
-        painter.drawPath(path);
-        painter.setBrush(QColor(QStringLiteral("#adc7e2")));
-        painter.setPen(Qt::NoPen);
-        painter.drawEllipse(QPointF(20, 6), 1.45, 1.45);
-    }
-};
-
 QString stepName(int index)
 {
     switch (index) {
@@ -75,15 +41,15 @@ QString stepName(int index)
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 {
-    setWindowTitle(QStringLiteral("Silen Linux Installer"));
-    setWindowIcon(QIcon(QStringLiteral(":/artwork/installer-pic.png")));
+    setWindowTitle(QStringLiteral("Install Silen"));
+    setWindowIcon(QIcon(QStringLiteral(":/artwork/silen-icon.png")));
     setMinimumSize(560, 400);
     if (auto *screen = QGuiApplication::primaryScreen()) {
         const auto available = screen->availableGeometry();
-        resize(qMin(1000, qMax(minimumWidth(), available.width() - 80)),
-               qMin(600, qMax(minimumHeight(), available.height() - 140)));
+        resize(qMin(880, qMax(minimumWidth(), available.width() - 32)),
+               qMin(600, qMax(minimumHeight(), available.height() - 48)));
     } else {
-        resize(1000, 600);
+        resize(880, 600);
     }
     setStyleSheet(silenStyleSheet());
 
@@ -99,10 +65,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     connectPages();
     connectBackend();
     setPage(WelcomeIndex);
-    QTimer::singleShot(0, this, [this] {
-        activateWindow();
-        raise();
-    });
 }
 
 MainWindow::~MainWindow() = default;
@@ -117,29 +79,26 @@ void MainWindow::buildUi()
 
     m_sidebar = new QWidget;
     m_sidebar->setObjectName(QStringLiteral("Sidebar"));
-    m_sidebar->setFixedWidth(212);
+    m_sidebar->setFixedWidth(180);
     auto *side = new QVBoxLayout(m_sidebar);
-    side->setContentsMargins(16, 18, 12, 18);
+    side->setContentsMargins(16, 24, 16, 16);
     side->setSpacing(4);
 
     auto *brand = new QHBoxLayout;
     brand->setSpacing(10);
-    brand->addWidget(new LogoWidget);
-    auto *brandText = new QVBoxLayout;
-    brandText->setSpacing(0);
-    auto *brandTitle = new QLabel(QStringLiteral("Silen"));
+    auto *logo = new QLabel;
+    logo->setPixmap(QPixmap(QStringLiteral(":/artwork/silen-icon.png"))
+                        .scaled(26, 26, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    brand->addWidget(logo);
+    auto *brandTitle = new QLabel(QStringLiteral("Silen Linux"));
     brandTitle->setObjectName(QStringLiteral("BrandTitle"));
-    m_brandSub = new QLabel(QStringLiteral("Linux Installer"));
-    m_brandSub->setObjectName(QStringLiteral("BrandSub"));
-    brandText->addWidget(brandTitle);
-    brandText->addWidget(m_brandSub);
-    brand->addLayout(brandText);
+    brand->addWidget(brandTitle);
     brand->addStretch();
     side->addLayout(brand);
     side->addSpacing(24);
 
     for (int index = 0; index < PageCount; ++index) {
-        auto *button = new QPushButton(QStringLiteral("%1   %2").arg(index + 1).arg(stepName(index)));
+        auto *button = new QPushButton(stepName(index));
         button->setObjectName(QStringLiteral("step"));
         button->setCheckable(false);
         button->setAutoDefault(false);
@@ -158,10 +117,6 @@ void MainWindow::buildUi()
     }
     side->addStretch();
 
-    auto *warning = new QLabel(QStringLiteral("Installation erases the selected disk."));
-    warning->setObjectName(QStringLiteral("Hint"));
-    warning->setWordWrap(true);
-    side->addWidget(warning);
     layout->addWidget(m_sidebar);
 
     auto *content = new QWidget;
@@ -172,7 +127,7 @@ void MainWindow::buildUi()
 
     auto *header = new QWidget;
     auto *headerLayout = new QVBoxLayout(header);
-    headerLayout->setContentsMargins(28, 18, 28, 12);
+    headerLayout->setContentsMargins(24, 22, 24, 16);
     headerLayout->setSpacing(4);
     m_title = new QLabel;
     m_title->setObjectName(QStringLiteral("PageTitle"));
@@ -205,7 +160,7 @@ void MainWindow::buildUi()
     auto *footer = new QWidget;
     footer->setObjectName(QStringLiteral("Footer"));
     auto *footerLayout = new QHBoxLayout(footer);
-    footerLayout->setContentsMargins(20, 12, 20, 12);
+    footerLayout->setContentsMargins(24, 12, 24, 12);
     footerLayout->setSpacing(10);
     m_footerNote = new QLabel;
     m_footerNote->setObjectName(QStringLiteral("Hint"));
@@ -329,15 +284,8 @@ void MainWindow::updateHeader()
     Page *page = m_pages.at(m_current);
     m_title->setText(page->title());
     m_subtitle->setText(page->subtitle());
-    switch (m_current) {
-    case WelcomeIndex: m_footerNote->setText(QStringLiteral("Step 1 of 7")); break;
-    case RegionIndex: m_footerNote->setText(QStringLiteral("Step 2 of 7")); break;
-    case StorageIndex: m_footerNote->setText(QStringLiteral("Step 3 of 7")); break;
-    case AccountIndex: m_footerNote->setText(QStringLiteral("Step 4 of 7")); break;
-    case ReviewIndex: m_footerNote->setText(QStringLiteral("Step 5 of 7. Installation erases the selected disk.")); break;
-    case ProgressIndex: m_footerNote->setText(QStringLiteral("Step 6 of 7. Do not power off the computer.")); break;
-    default: m_footerNote->setText(QStringLiteral("Remove the installation medium before rebooting.")); break;
-    }
+    m_subtitle->setVisible(!page->subtitle().isEmpty());
+    m_footerNote->setText(QStringLiteral("Step %1 of %2").arg(m_current + 1).arg(PageCount));
 }
 
 void MainWindow::updateNavigation()
@@ -350,7 +298,7 @@ void MainWindow::updateNavigation()
 
     m_back->setEnabled(!busy && m_current > WelcomeIndex &&
                        m_current != ProgressIndex && m_current != CompletionIndex);
-    m_back->setVisible(true);
+    m_back->setVisible(m_current > WelcomeIndex && m_current < ProgressIndex);
 
     if (m_current == ProgressIndex) {
         m_continue->setText(busy ? QStringLiteral("Installing...")
@@ -360,7 +308,7 @@ void MainWindow::updateNavigation()
         m_continue->setText(QStringLiteral("Close"));
         m_continue->setEnabled(true);
     } else {
-        m_continue->setText(m_current == ReviewIndex ? QStringLiteral("Install") : QStringLiteral("Continue"));
+        m_continue->setText(m_current == ReviewIndex ? QStringLiteral("Install Silen") : QStringLiteral("Continue"));
         m_continue->setEnabled(canContinue);
     }
     updateSidebar();
@@ -557,12 +505,7 @@ void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QMainWindow::resizeEvent(event);
     const int width = event->size().width();
-    if (m_sidebar)
-        m_sidebar->setFixedWidth(width < 900 ? 168 : 212);
-    if (m_brandSub)
-        m_brandSub->setVisible(width >= 820);
-    if (m_footerNote)
-        m_footerNote->setVisible(width >= 760);
+    m_sidebar->setVisible(width >= 740 && event->size().height() >= 440);
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)

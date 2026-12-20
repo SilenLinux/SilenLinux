@@ -63,7 +63,6 @@ private:
     CompletionPage *m_completion = nullptr;
 
     QWidget *m_sidebar = nullptr;
-    QLabel *m_brandSub = nullptr;
     QList<QPushButton *> m_steps;
     QStackedWidget *m_stack = nullptr;
     QLabel *m_title = nullptr;

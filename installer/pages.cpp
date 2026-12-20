@@ -14,7 +14,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
-#include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QResizeEvent>
@@ -42,35 +41,14 @@ QString profileName(const QString &profile)
         return QStringLiteral("NVIDIA 610");
     if (profile == QStringLiteral("nvidia-legacy"))
         return QStringLiteral("NVIDIA 580 Legacy");
-    if (profile.isEmpty())
-        return QStringLiteral("Standard");
-    return QStringLiteral("Standard");
+    if (profile == QStringLiteral("umbriel"))
+        return QStringLiteral("Umbriel");
+    if (profile == QStringLiteral("hyprland"))
+        return QStringLiteral("Hyprland");
+    if (profile == QStringLiteral("niri"))
+        return QStringLiteral("Niri");
+    return QStringLiteral("COSMIC");
 }
-
-class ArtworkLabel : public QLabel {
-public:
-    explicit ArtworkLabel(const QPixmap &pixmap, QWidget *parent = nullptr)
-        : QLabel(parent), m_pixmap(pixmap)
-    {
-        setAlignment(Qt::AlignCenter);
-        setMinimumHeight(110);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    }
-
-    QSize sizeHint() const override { return QSize(520, 178); }
-    QSize minimumSizeHint() const override { return QSize(200, 80); }
-
-protected:
-    void resizeEvent(QResizeEvent *event) override
-    {
-        QLabel::resizeEvent(event);
-        const int width = qMax(200, event->size().width());
-        setPixmap(m_pixmap.scaled(width, 220, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    }
-
-private:
-    QPixmap m_pixmap;
-};
 } // namespace
 
 Page::Page(QWidget *parent) : QWidget(parent)
@@ -87,8 +65,8 @@ Page::Page(QWidget *parent) : QWidget(parent)
     auto *content = new QWidget;
     content->setObjectName(QStringLiteral("PageContent"));
     m_contentLayout = new QVBoxLayout(content);
-    m_contentLayout->setContentsMargins(28, 22, 28, 22);
-    m_contentLayout->setSpacing(14);
+    m_contentLayout->setContentsMargins(24, 20, 24, 20);
+    m_contentLayout->setSpacing(12);
     scroll->setWidget(content);
     outer->addWidget(scroll);
 
@@ -143,47 +121,29 @@ QLabel *Page::addSection(const QString &text)
 
 WelcomePage::WelcomePage(QWidget *parent) : Page(parent)
 {
-    contentLayout()->addWidget(new ArtworkLabel(QPixmap(QStringLiteral(":/artwork/installer-pic.png"))));
-
-    auto *intro = new QLabel(
-        QStringLiteral("Install Silen Linux from this drive. No internet connection is required."));
+    addSection(QStringLiteral("Before you start"));
+    auto *intro = new QLabel(QStringLiteral("Choose your region, pick a drive and create your user. "
+                                             "You can review everything before installing."));
     intro->setWordWrap(true);
+    intro->setObjectName(QStringLiteral("PageSub"));
     contentLayout()->addWidget(intro);
-
-    addSection(QStringLiteral("What will be installed"));
-    const QStringList features{
-        QStringLiteral("COSMIC desktop with Files, Edit, Terminal, Settings and the Silen Welcome app"),
-        QStringLiteral("Firefox, NetworkManager and PipeWire audio"),
-        QStringLiteral("SPK with the signed Silen package repository"),
-        QStringLiteral("Flatpak with Flathub")};
-    for (const auto &feature : features) {
-        auto *label = new QLabel(QStringLiteral("- ") + feature);
-        label->setWordWrap(true);
-        contentLayout()->addWidget(label);
-    }
-
-    auto *storage = new QLabel(
-        QStringLiteral("The disk you choose is erased completely. The installer creates a GPT partition "
-                       "table, a FAT32 EFI system partition and an ext4 root filesystem."));
-    storage->setObjectName(QStringLiteral("Warning"));
+    contentLayout()->addSpacing(8);
+    auto *storage = new QLabel(QStringLiteral("Installation erases the entire drive you select. "
+                                               "Back up any files you want to keep."));
+    storage->setObjectName(QStringLiteral("DiskWarning"));
     storage->setWordWrap(true);
     contentLayout()->addWidget(storage);
-
-    auto *note = new QLabel(QStringLiteral("You can go back at any time before the installation starts."));
-    note->setObjectName(QStringLiteral("Muted"));
-    note->setWordWrap(true);
-    contentLayout()->addWidget(note);
     contentLayout()->addStretch();
 }
 
 QString WelcomePage::title() const
 {
-    return QStringLiteral("Welcome");
+    return QStringLiteral("Welcome to Silen");
 }
 
 QString WelcomePage::subtitle() const
 {
-    return QStringLiteral("Install Silen Linux on this computer.");
+    return QStringLiteral("Install from this live session. No internet connection needed.");
 }
 
 bool WelcomePage::validate()
@@ -198,10 +158,10 @@ QWidget *WelcomePage::initialFocus()
 
 void WelcomePage::setProfile(const QString &profile)
 {
-    auto *label = new QLabel(QStringLiteral("Graphics profile: ") + profileName(profile));
+    auto *label = new QLabel(QStringLiteral("Silen Linux  /  ") + profileName(profile));
     label->setObjectName(QStringLiteral("Muted"));
     label->setWordWrap(true);
-    contentLayout()->addWidget(label);
+    contentLayout()->insertWidget(0, label);
 }
 
 RegionPage::RegionPage(QWidget *parent) : Page(parent)
@@ -376,12 +336,12 @@ StoragePage::StoragePage(QWidget *parent) : Page(parent)
 
 QString StoragePage::title() const
 {
-    return QStringLiteral("Storage");
+    return QStringLiteral("Choose your drive");
 }
 
 QString StoragePage::subtitle() const
 {
-    return QStringLiteral("Choose the disk that will be erased and used for Silen Linux.");
+    return QStringLiteral("Everything on the selected drive will be erased.");
 }
 
 bool StoragePage::validate()
@@ -601,12 +561,12 @@ AccountPage::AccountPage(QWidget *parent) : Page(parent)
 
 QString AccountPage::title() const
 {
-    return QStringLiteral("User account");
+    return QStringLiteral("Create your user");
 }
 
 QString AccountPage::subtitle() const
 {
-    return QStringLiteral("Create the account for desktop login and administration.");
+    return QStringLiteral("Use this account to sign in and manage your system.");
 }
 
 bool AccountPage::validate()
@@ -738,7 +698,7 @@ ReviewPage::ReviewPage(QWidget *parent) : Page(parent)
 
 QString ReviewPage::title() const
 {
-    return QStringLiteral("Review and confirmation");
+    return QStringLiteral("Review your settings");
 }
 
 QString ReviewPage::subtitle() const
@@ -790,7 +750,7 @@ void ReviewPage::setState(const InstallerState &state)
                                       "Timezone:  %4\n"
                                       "Disk:      %5 (%6, %7)\n"
                                       "User:      %8 on %9\n"
-                                      "Desktop:   COSMIC, %10 graphics\n"
+                                      "Edition:   %10\n"
                                       "Boot:      UEFI with GRUB and dracut\n"
                                       "Packages:  SPK with the signed Silen repository")
                            .arg(state.language, state.locale, state.keyboardName, state.timezone,
@@ -874,12 +834,12 @@ ProgressPage::ProgressPage(QWidget *parent) : Page(parent)
 
 QString ProgressPage::title() const
 {
-    return QStringLiteral("Installation");
+    return QStringLiteral("Installing Silen");
 }
 
 QString ProgressPage::subtitle() const
 {
-    return QStringLiteral("Silen Linux is being written to the selected disk.");
+    return QStringLiteral("Keep your computer on until installation finishes.");
 }
 
 QWidget *ProgressPage::initialFocus()
@@ -951,27 +911,10 @@ void ProgressPage::reset()
 
 CompletionPage::CompletionPage(QWidget *parent) : Page(parent)
 {
-    auto *icon = new QLabel(QStringLiteral("Installation complete"));
-    icon->setStyleSheet(QStringLiteral("color: #a9d4b4; font-size: 22px; font-weight: 600;"));
-    contentLayout()->addWidget(icon);
-
-    auto *message = new QLabel(
-        QStringLiteral("Silen Linux is installed on the selected disk. Remove the installation medium, "
-                       "then reboot into the installed system."));
-    message->setWordWrap(true);
-    contentLayout()->addWidget(message);
-
     m_details = new QLabel;
     m_details->setObjectName(QStringLiteral("Muted"));
     m_details->setWordWrap(true);
     contentLayout()->addWidget(m_details);
-
-    auto *note = new QLabel(
-        QStringLiteral("The installed system starts with the COSMIC greeter and uses password-based sudo. "
-                       "Silen Welcome opens on the first graphical login."));
-    note->setObjectName(QStringLiteral("Hint"));
-    note->setWordWrap(true);
-    contentLayout()->addWidget(note);
 
     m_reboot = new QPushButton(QStringLiteral("Reboot now"));
     m_reboot->setObjectName(QStringLiteral("primary"));
@@ -983,12 +926,12 @@ CompletionPage::CompletionPage(QWidget *parent) : Page(parent)
 
 QString CompletionPage::title() const
 {
-    return QStringLiteral("Complete");
+    return QStringLiteral("You're ready to go");
 }
 
 QString CompletionPage::subtitle() const
 {
-    return QStringLiteral("Silen Linux is ready to start.");
+    return QStringLiteral("Remove the installation drive and reboot.");
 }
 
 QWidget *CompletionPage::initialFocus()
@@ -998,6 +941,6 @@ QWidget *CompletionPage::initialFocus()
 
 void CompletionPage::setDetails(const QString &user, const QString &hostname, const QString &disk)
 {
-    m_details->setText(QStringLiteral("Account: %1 on %2\nDisk: %3\nDesktop: COSMIC\nPackages: signed Silen repository")
+    m_details->setText(QStringLiteral("Account: %1 on %2\nDisk: %3")
                            .arg(user, hostname, disk));
 }

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Install Silen
+Exec=/usr/libexec/silen/silen-installer-run --autostart
+OnlyShowIn=COSMIC;
+NoDisplay=true
