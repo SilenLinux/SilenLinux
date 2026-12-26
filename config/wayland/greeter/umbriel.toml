@@ -1,0 +1,7 @@
+# Greeter-only Umbriel configuration. It runs the Silen login shell and keeps
+# the session keybinds out of the display manager.
+[general]
+autostart = ["/usr/bin/qs -c silen-greeter"]
+show_cheatsheet = false
+
+[keybinds]

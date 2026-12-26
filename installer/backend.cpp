@@ -30,7 +30,8 @@ QByteArray InstallRequest::serialize() const
 {
     QByteArray data;
     const QStringList fields{disk, sequence, confirmation, username, hostname,
-                             keyboard, keyboardVariant, timezone, language, locale, password};
+                             keyboard, keyboardVariant, timezone, language, locale, password,
+                             desktop};
     for (const auto &field : fields) {
         data += field.toUtf8();
         data += '\0';

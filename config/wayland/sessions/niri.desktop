@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Niri
+Comment=Silen Niri session
+Exec=/usr/libexec/silen/wayland-session
+Type=Application
+DesktopNames=niri

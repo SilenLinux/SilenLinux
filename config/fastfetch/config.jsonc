@@ -1,4 +1,26 @@
 {
-  "logo": {"type": "file", "source": "/usr/share/silen/fastfetch.txt", "color": {"1": "cyan", "2": "blue", "3": "white"}},
-  "modules": ["title", "separator", "os", "kernel", "wm", "terminal", "memory", "packages"]
+  "logo": {
+    "type": "file-raw",
+    "source": "/usr/share/fastfetch/silen.txt",
+    "padding": { "right": 3 }
+  },
+  "display": {
+    "color": { "keys": "#c7a6fa", "output": "#f5f2fa" },
+    "key": { "width": 10 },
+    "separator": ""
+  },
+  "modules": [
+    "break",
+    { "type": "os", "format": "{pretty-name}" },
+    { "type": "kernel", "format": "{release}" },
+    "uptime",
+    { "type": "command", "key": "Packages", "text": "cat /run/silen-package-count", "format": "{result} (SPK)" },
+    "shell",
+    { "type": "wm", "key": "WM", "format": "{pretty-name}" },
+    { "type": "cpu", "format": "{name}" },
+    { "type": "gpu", "format": "{name}" },
+    { "type": "memory", "format": "{used} / {total}" },
+    "break",
+    { "type": "custom", "format": "{##40334f}███{##73539c}███{##a17ad9}███{##c3a5f5}███{##e5dfed}███{#}" }
+  ]
 }

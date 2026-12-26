@@ -56,7 +56,12 @@ build_lock = os.open(project, os.O_RDONLY | os.O_DIRECTORY)
 fcntl.flock(build_lock, fcntl.LOCK_SH)
 out = project / "out"
 variant = "" if args.profile == "standard" else f"-{args.profile}"
-image = out / "iso" / f"silen-linux{variant}-x86_64.iso"
+image_dir = {
+    "standard": "silen-iso",
+    "nvidia": "nvidia-iso",
+    "nvidia-legacy": "nvidia-legacy",
+}[args.profile]
+image = out / image_dir / f"silen-linux{variant}-x86_64.iso"
 subprocess.run(
     ["sha256sum", "-c", image.name + ".sha256"], cwd=image.parent, check=True
 )
@@ -621,26 +626,11 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                     )
                     expect(b"SILEN_LOGOUT_OK", timeout=50)
                     check('(for i in {1..20}; do '
-                          'if ps -t tty1 -o comm= | grep -Fx agetty && '
-                          '! pgrep -u 1000 -x cosmic-comp; then exit 0; fi; sleep 1; done; exit 1)',
-                          "LOGOUT_GETTY", 30)
+                          'if pgrep -x greetd >/dev/null && pgrep -x cosmic-greeter >/dev/null && '
+                          '! pgrep -u 1000 -x cosmic-comp >/dev/null; then exit 0; fi; sleep 1; done; '
+                          'ps -t tty1 -o user,comm=; pgrep -a greetd; pgrep -a cosmic-greeter; exit 1)',
+                          "LOGOUT_GREETER", 30)
                     screenshot("logout-login")
-                    failure = quote('#!/usr/bin/bash\nprintf "Test startup failure as %s\\n" "$(id -un)" >&2\nexit 1')
-                    check(f"printf '%s\\n' {failure} > /tmp/failed-cosmic && "
-                          "sudo -n install -m755 /tmp/failed-cosmic /usr/bin/start-cosmic",
-                          "FAILURE_FIXTURE")
-                    keys((*"silen", "ret"))
-                    time.sleep(2)
-                    keys((*"silen", "ret"))
-                    check('(for i in {1..25}; do '
-                          'if grep -Fq "Test startup failure as silen" "$XDG_RUNTIME_DIR/cosmic.log" && '
-                          'ps -t tty1 -o comm= | grep -Fx bash && '
-                          '! pgrep -u 1000 -x cosmic-comp; then exit 0; fi; sleep 1; done; exit 1)',
-                          "RECOVERY_SHELL", 35)
-                    keys((*"touch", "spc", *"silen", "minus", *"recovery", "ret"))
-                    check("test -f /home/silen/silen-recovery", "RECOVERY_INPUT")
-                    screenshot("recovery-shell")
-                    time.sleep(2)
 
 
         try:
@@ -653,22 +643,37 @@ with download, tempfile.TemporaryDirectory(prefix="live-test-", dir=out / "work"
                 b'sudo -n spk ls | grep -E "^glibc [0-9]" && ! sudo -n spk rm glibc && '
                 b'! command -v gcc && ! command -v g++ && ! command -v clang && '
                 b'vim --version >/dev/null && nano --version >/dev/null && '
-                b'tree --version && fastfetch --config /etc/xdg/fastfetch/config.jsonc && '
+                b'tree --version && '
+                b'test -f /etc/xdg/fastfetch/config.jsonc && '
+                b'test -f /usr/share/fastfetch/silen.txt && '
+                b'test -f /usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf && '
+                b'test -f /usr/share/fonts/jetbrains-mono-nerd/JetBrainsMonoNerdFont-Regular.ttf && '
+                b'test -f /usr/share/fonts/noto/NotoSansMono-Regular.ttf && '
+                b'test -f /etc/fonts/conf.d/60-silen-monospace.conf && '
+                b'fc-list :charset=2591 family | grep -Eq "JetBrainsMono Nerd Font|JetBrains Mono|Noto Sans Mono|DejaVu Sans Mono" && '
+                b'fc-match -f "%{family}\\n" monospace | grep -Eq "JetBrainsMono Nerd Font|JetBrainsMono NF|JetBrains Mono|Noto Sans Mono|DejaVu Sans Mono" && '
+                b'logo_line=$(sed -n "3p" /usr/share/fastfetch/silen.txt | sed -r "s/\\x1B\\[[0-9;]*[mK]//g") && '
+                b'fastfetch | sed -r "s/\\x1B\\[[0-9;]*[mK]//g" | grep -Fq "$logo_line" && '
+                b'fastfetch --config /etc/xdg/fastfetch/config.jsonc | sed -r "s/\\x1B\\[[0-9;]*[mK]//g" | grep -Fq "$logo_line" && '
                 b'printf "SILEN_LIVE_%s\\n" OK'
             )
             expect(b"SILEN_LIVE_OK")
-            send(
+            session_check = (
                 b'systemctl is-active dbus.service systemd-logind.service && '
                 b'test "$LANG" = C.UTF-8 && locale -a | grep -Fx C.utf8 && '
                 b'test "$(locale charmap)" = UTF-8 && '
                 b'test -n "$XDG_SESSION_ID" && test "$XDG_RUNTIME_DIR" = /run/user/1000 && '
                 b'test "$(loginctl show-session "$XDG_SESSION_ID" -p Name --value)" = silen && '
                 b'busctl --user --no-pager list && '
-                b'sudo -n grep -Eq "^root:[!*]" /etc/shadow && '
-                b'sudo -n systemctl start getty@tty2.service && '
-                b'systemctl is-active getty@tty1.service getty@tty2.service && '
-                b'printf "SILEN_SESSION_%s\\n" OK'
+                b'sudo -n grep -Eq \'^root:\\$6\\$silen-root\\$\' /etc/shadow && '
+                b'systemctl is-enabled cosmic-greeter.service && '
+                b'systemctl is-active getty@tty2.service && '
+                b'! systemctl is-active getty@tty1.service && '
             )
+            if args.graphics or args.desktop:
+                session_check += b'systemctl is-active cosmic-greeter.service && '
+            session_check += b'printf "SILEN_SESSION_%s\\n" OK'
+            send(session_check)
             expect(b"SILEN_SESSION_OK")
             if args.desktop:
                 auto_login()

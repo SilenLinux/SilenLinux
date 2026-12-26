@@ -1,7 +1,10 @@
 #include "pages.h"
 
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QColor>
+#include <QRadioButton>
+#include <QComboBox>
 #include <QApplication>
 #include <QDir>
 #include <QFile>
@@ -38,9 +41,9 @@ void repolish(QWidget *widget)
 QString profileName(const QString &profile)
 {
     if (profile == QStringLiteral("nvidia"))
-        return QStringLiteral("NVIDIA 610");
+        return QStringLiteral("COSMIC (NVIDIA 610)");
     if (profile == QStringLiteral("nvidia-legacy"))
-        return QStringLiteral("NVIDIA 580 Legacy");
+        return QStringLiteral("COSMIC (NVIDIA 580 Legacy)");
     if (profile == QStringLiteral("umbriel"))
         return QStringLiteral("Umbriel");
     if (profile == QStringLiteral("hyprland"))
@@ -48,6 +51,17 @@ QString profileName(const QString &profile)
     if (profile == QStringLiteral("niri"))
         return QStringLiteral("Niri");
     return QStringLiteral("COSMIC");
+}
+
+QString graphicsNote(const QString &graphics)
+{
+    if (graphics == QStringLiteral("nvidia"))
+        return QStringLiteral("NVIDIA 610");
+    if (graphics == QStringLiteral("nvidia-legacy"))
+        return QStringLiteral("NVIDIA 580 Legacy");
+    if (graphics == QStringLiteral("standard"))
+        return QStringLiteral("Mesa graphics");
+    return {};
 }
 } // namespace
 
@@ -65,8 +79,8 @@ Page::Page(QWidget *parent) : QWidget(parent)
     auto *content = new QWidget;
     content->setObjectName(QStringLiteral("PageContent"));
     m_contentLayout = new QVBoxLayout(content);
-    m_contentLayout->setContentsMargins(24, 20, 24, 20);
-    m_contentLayout->setSpacing(12);
+    m_contentLayout->setContentsMargins(24, 8, 24, 16);
+    m_contentLayout->setSpacing(10);
     scroll->setWidget(content);
     outer->addWidget(scroll);
 
@@ -119,15 +133,26 @@ QLabel *Page::addSection(const QString &text)
     return label;
 }
 
-WelcomePage::WelcomePage(QWidget *parent) : Page(parent)
+WelcomePage::WelcomePage(const QString &liveProfile, QWidget *parent)
+    : Page(parent), m_profile(liveProfile)
 {
-    addSection(QStringLiteral("Before you start"));
-    auto *intro = new QLabel(QStringLiteral("Choose your region, pick a drive and create your user. "
-                                             "You can review everything before installing."));
-    intro->setWordWrap(true);
-    intro->setObjectName(QStringLiteral("PageSub"));
-    contentLayout()->addWidget(intro);
-    contentLayout()->addSpacing(8);
+    QString graphics;
+    QFile graphicsFile(QStringLiteral("/usr/share/silen/graphics-profile"));
+    if (graphicsFile.open(QIODevice::ReadOnly))
+        graphics = QString::fromUtf8(graphicsFile.readAll()).trimmed();
+    const QString driverNote = graphicsNote(graphics);
+    const QPixmap wallpaper(QStringLiteral("/usr/share/backgrounds/silen/silenlinux.png"));
+    if (!wallpaper.isNull()) {
+        auto *preview = new QLabel;
+        preview->setPixmap(wallpaper.scaledToWidth(384, Qt::SmoothTransformation));
+        contentLayout()->addWidget(preview);
+    }
+    addSection(profileName(liveProfile));
+    if (!driverNote.isEmpty()) {
+        auto *note = new QLabel(driverNote);
+        note->setObjectName(QStringLiteral("PageSub"));
+        contentLayout()->addWidget(note);
+    }
     auto *storage = new QLabel(QStringLiteral("Installation erases the entire drive you select. "
                                                "Back up any files you want to keep."));
     storage->setObjectName(QStringLiteral("DiskWarning"));
@@ -138,12 +163,12 @@ WelcomePage::WelcomePage(QWidget *parent) : Page(parent)
 
 QString WelcomePage::title() const
 {
-    return QStringLiteral("Welcome to Silen");
+    return QStringLiteral("Welcome to Silen Linux");
 }
 
 QString WelcomePage::subtitle() const
 {
-    return QStringLiteral("Install from this live session. No internet connection needed.");
+    return QStringLiteral("You can install offline.");
 }
 
 bool WelcomePage::validate()
@@ -153,15 +178,12 @@ bool WelcomePage::validate()
 
 QWidget *WelcomePage::initialFocus()
 {
-    return this;
+    return nullptr;
 }
 
-void WelcomePage::setProfile(const QString &profile)
+void WelcomePage::applyTo(InstallerState &state) const
 {
-    auto *label = new QLabel(QStringLiteral("Silen Linux  /  ") + profileName(profile));
-    label->setObjectName(QStringLiteral("Muted"));
-    label->setWordWrap(true);
-    contentLayout()->insertWidget(0, label);
+    state.profile = m_profile;
 }
 
 RegionPage::RegionPage(QWidget *parent) : Page(parent)
@@ -201,7 +223,7 @@ QString RegionPage::title() const
 
 QString RegionPage::subtitle() const
 {
-    return QStringLiteral("Set language, formats, timezone and keyboard.");
+    return QStringLiteral("");
 }
 
 bool RegionPage::validate()
@@ -341,7 +363,7 @@ QString StoragePage::title() const
 
 QString StoragePage::subtitle() const
 {
-    return QStringLiteral("Everything on the selected drive will be erased.");
+    return QStringLiteral("");
 }
 
 bool StoragePage::validate()
@@ -480,7 +502,7 @@ void StoragePage::updateDetails()
 {
     const auto *disk = selectedDisk();
     if (!disk) {
-        m_details->setText(QStringLiteral("No disk selected. The installer will not choose one for you."));
+        m_details->setText(QStringLiteral("No disk selected."));
         return;
     }
     QStringList parts;
@@ -507,7 +529,6 @@ AccountPage::AccountPage(QWidget *parent) : Page(parent)
     form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
 
     m_username = new QLineEdit;
-    m_username->setPlaceholderText(QStringLiteral("Enter your username"));
     m_username->setMaxLength(31);
     m_hostname = new QLineEdit(QStringLiteral("silen"));
     m_hostname->setMaxLength(63);
@@ -525,7 +546,7 @@ AccountPage::AccountPage(QWidget *parent) : Page(parent)
     m_showPassword = new QCheckBox(QStringLiteral("Show passwords"));
     contentLayout()->addWidget(m_showPassword);
 
-    auto *warning = new QLabel(QStringLiteral("Weak password. Use a longer password to make it harder to guess."));
+    auto *warning = new QLabel(QStringLiteral("Weak password. Try a longer one."));
     warning->setObjectName(QStringLiteral("Warning"));
     warning->setWordWrap(true);
     warning->hide();
@@ -612,6 +633,117 @@ void AccountPage::clearSecrets()
     m_showPassword->setChecked(false);
 }
 
+DesktopPage::DesktopPage(const QString &profile, QWidget *parent)
+    : Page(parent), m_profile(profile)
+{
+    if (profile != QStringLiteral("hyprland")) {
+        m_choice = QStringLiteral("image");
+        auto *fixed = new QLabel(QStringLiteral("This image installs its own desktop."));
+        fixed->setWordWrap(true);
+        contentLayout()->addWidget(fixed);
+        contentLayout()->addStretch();
+        return;
+    }
+
+    m_end4Available = QFileInfo::exists(QStringLiteral("/usr/share/silen/hyprland/end-4/READY"));
+    m_choice = m_end4Available ? QStringLiteral("end4") : QStringLiteral("fresh");
+
+    m_end4 = new QRadioButton(QStringLiteral("end-4"));
+    m_fresh = new QRadioButton(QStringLiteral("Fresh Hyprland"));
+    auto *group = new QButtonGroup(this);
+    group->setExclusive(true);
+    group->addButton(m_end4);
+    group->addButton(m_fresh);
+    m_end4->setChecked(m_choice == QStringLiteral("end4"));
+    m_fresh->setChecked(m_choice == QStringLiteral("fresh"));
+    m_end4->setEnabled(m_end4Available);
+
+    auto *end4Note = new QLabel(m_end4Available
+        ? QStringLiteral("Use the live desktop with Quickshell and end-4 shortcuts.")
+        : QStringLiteral("This image does not include end-4."));
+    end4Note->setWordWrap(true);
+    end4Note->setObjectName(QStringLiteral("Muted"));
+    auto *freshNote = new QLabel(QStringLiteral(
+        "Kitty, Fuzzel, Yambar and basic shortcuts. No Quickshell session."));
+    freshNote->setWordWrap(true);
+    freshNote->setObjectName(QStringLiteral("Muted"));
+
+    contentLayout()->addSpacing(12);
+    contentLayout()->addWidget(m_end4);
+    contentLayout()->addWidget(end4Note);
+    contentLayout()->addSpacing(10);
+    contentLayout()->addWidget(m_fresh);
+    contentLayout()->addWidget(freshNote);
+    contentLayout()->addStretch();
+
+    const auto choose = [this](const QString &choice) {
+        if (m_choice == choice)
+            return;
+        m_choice = choice;
+        clearError();
+        emit selectionChanged();
+    };
+    connect(m_end4, &QRadioButton::toggled, this, [choose](bool checked) {
+        if (checked)
+            choose(QStringLiteral("end4"));
+    });
+    connect(m_fresh, &QRadioButton::toggled, this, [choose](bool checked) {
+        if (checked)
+            choose(QStringLiteral("fresh"));
+    });
+}
+
+QString DesktopPage::title() const
+{
+    return QStringLiteral("Hyprland");
+}
+
+QString DesktopPage::subtitle() const
+{
+    if (m_profile != QStringLiteral("hyprland"))
+        return QStringLiteral("The desktop comes from the image.");
+    return QStringLiteral("Choose a configuration for your account.");
+}
+
+bool DesktopPage::validate()
+{
+    if (m_profile != QStringLiteral("hyprland"))
+        return true;
+    if (m_choice == QStringLiteral("end4") && !m_end4Available) {
+        setError(QStringLiteral("The end-4 desktop is not on this image."));
+        return false;
+    }
+    if (m_choice != QStringLiteral("end4") && m_choice != QStringLiteral("fresh")) {
+        setError(QStringLiteral("Choose a Hyprland configuration."));
+        return false;
+    }
+    clearError();
+    return true;
+}
+
+QWidget *DesktopPage::initialFocus()
+{
+    if (m_fresh && m_fresh->isChecked())
+        return m_fresh;
+    if (m_end4 && m_end4->isEnabled())
+        return m_end4;
+    return m_fresh;
+}
+
+bool DesktopPage::canContinue() const
+{
+    if (m_profile != QStringLiteral("hyprland"))
+        return true;
+    if (m_choice == QStringLiteral("fresh"))
+        return true;
+    return m_choice == QStringLiteral("end4") && m_end4Available;
+}
+
+void DesktopPage::applyTo(InstallerState &state) const
+{
+    state.desktopConfig = m_choice;
+}
+
 ReviewPage::ReviewPage(QWidget *parent) : Page(parent)
 {
     addSection(QStringLiteral("Settings"));
@@ -655,7 +787,7 @@ ReviewPage::ReviewPage(QWidget *parent) : Page(parent)
 
     addSection(QStringLiteral("Confirm erasure"));
     auto *instruction = new QLabel(
-        QStringLiteral("Type the exact text below to enable the Install button. This is the last step before the disk is changed."));
+        QStringLiteral("Type the line below to enable Install."));
     instruction->setWordWrap(true);
     instruction->setObjectName(QStringLiteral("Muted"));
     contentLayout()->addWidget(instruction);
@@ -671,18 +803,6 @@ ReviewPage::ReviewPage(QWidget *parent) : Page(parent)
     m_confirmation->setClearButtonEnabled(true);
     contentLayout()->addWidget(m_confirmation);
 
-    auto *confirmationHint = new QLabel(
-        QStringLiteral("The Install button stays disabled until this text matches exactly."));
-    confirmationHint->setObjectName(QStringLiteral("Hint"));
-    confirmationHint->setWordWrap(true);
-    contentLayout()->addWidget(confirmationHint);
-
-    auto *note = new QLabel(
-        QStringLiteral("Installation starts only after the helper verifies the disk identity again. "
-                       "Do not power off the computer while it runs."));
-    note->setObjectName(QStringLiteral("Hint"));
-    note->setWordWrap(true);
-    contentLayout()->addWidget(note);
     contentLayout()->addStretch();
 
     connect(m_confirmation, &QLineEdit::textChanged, this, [this] {
@@ -703,7 +823,7 @@ QString ReviewPage::title() const
 
 QString ReviewPage::subtitle() const
 {
-    return QStringLiteral("Check every setting and confirm the disk erasure.");
+    return QStringLiteral("");
 }
 
 bool ReviewPage::validate()
@@ -750,12 +870,18 @@ void ReviewPage::setState(const InstallerState &state)
                                       "Timezone:  %4\n"
                                       "Disk:      %5 (%6, %7)\n"
                                       "User:      %8 on %9\n"
-                                      "Edition:   %10\n"
+                                      "Desktop:   %10\n"
                                       "Boot:      UEFI with GRUB and dracut\n"
                                       "Packages:  SPK with the signed Silen repository")
                            .arg(state.language, state.locale, state.keyboardName, state.timezone,
                                 disk.isEmpty() ? QStringLiteral("Not selected") : disk, model, capacity,
                                 state.username, state.hostname, profileName(state.profile)));
+    if (state.profile == QStringLiteral("hyprland")) {
+        const QString configuration = state.desktopConfig == QStringLiteral("end4")
+            ? QStringLiteral("Keep end-4 desktop")
+            : QStringLiteral("Fresh Hyprland");
+        m_summary->setText(m_summary->text() + QStringLiteral("\nConfiguration:  %1").arg(configuration));
+    }
     m_diskWarning->setText(disk.isEmpty()
                                ? QStringLiteral("No disk is selected.")
                                : QStringLiteral("All data on %1 will be erased.").arg(disk));
@@ -792,7 +918,7 @@ ProgressPage::ProgressPage(QWidget *parent) : Page(parent)
     m_status->setWordWrap(true);
     contentLayout()->addWidget(m_status);
 
-    m_stage = new QLabel(QStringLiteral("No installation stage has started."));
+    m_stage = new QLabel(QStringLiteral(""));
     m_stage->setObjectName(QStringLiteral("Muted"));
     m_stage->setWordWrap(true);
     contentLayout()->addWidget(m_stage);
@@ -819,7 +945,7 @@ ProgressPage::ProgressPage(QWidget *parent) : Page(parent)
     contentLayout()->addWidget(m_log);
 
     m_back = new QPushButton(QStringLiteral("Back to review"));
-    m_back->setObjectName(QStringLiteral("danger"));
+
     m_back->hide();
     contentLayout()->addWidget(m_back, 0, Qt::AlignLeft);
     contentLayout()->addStretch();
@@ -852,7 +978,7 @@ void ProgressPage::begin(int totalStages)
     reset();
     m_progress->setRange(0, qMax(1, totalStages));
     m_progress->setValue(0);
-    m_status->setText(QStringLiteral("Starting the installation helper."));
+    m_status->setText(QStringLiteral("Starting installation…"));
     m_status->setObjectName(QString());
     repolish(m_status);
 }
@@ -863,7 +989,7 @@ void ProgressPage::setStage(int stage, int total, const QString &label)
         m_progress->setRange(0, total);
     m_progress->setValue(qBound(0, stage, m_progress->maximum()));
     m_stage->setText(QStringLiteral("Stage %1 of %2: %3").arg(stage).arg(total).arg(label));
-    m_status->setText(QStringLiteral("Installing. Do not power off the computer."));
+    m_status->setText(QStringLiteral("Installing Silen Linux…"));
 }
 
 void ProgressPage::appendLog(const QString &line)
@@ -904,7 +1030,7 @@ void ProgressPage::reset()
     m_details->setEnabled(true);
     m_details->setText(QStringLiteral("Show installation log"));
     m_back->hide();
-    m_stage->setText(QStringLiteral("No installation stage has started."));
+    m_stage->setText(QStringLiteral(""));
     m_status->setObjectName(QString());
     repolish(m_status);
 }
@@ -926,7 +1052,7 @@ CompletionPage::CompletionPage(QWidget *parent) : Page(parent)
 
 QString CompletionPage::title() const
 {
-    return QStringLiteral("You're ready to go");
+    return QStringLiteral("Silen Linux is installed");
 }
 
 QString CompletionPage::subtitle() const

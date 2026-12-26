@@ -1,0 +1,5 @@
+#!/usr/bin/bash
+set -e
+area=$(slurp)
+mkdir -p "$HOME/Pictures"
+grim -g "$area" "$HOME/Pictures/Silen-$(date +%Y%m%d-%H%M%S).png"

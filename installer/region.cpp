@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QLineEdit>
+#include <QProcess>
 #include <QListWidget>
 #include <QLocale>
 #include <QRegularExpression>
@@ -59,6 +60,46 @@ QString keyboardConfigPath()
 {
     return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) +
            QStringLiteral("/cosmic/com.system76.CosmicComp/v1/xkb_config");
+}
+
+QString desktopEdition()
+{
+    QFile file(QStringLiteral("/usr/share/silen/desktop"));
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const auto value = QString::fromUtf8(file.readAll()).trimmed().toLower();
+    return value == QStringLiteral("umbriel") || value == QStringLiteral("niri")
+                   || value == QStringLiteral("hyprland")
+               ? value : QString();
+}
+
+bool runTool(const QString &program, const QStringList &arguments)
+{
+    QProcess process;
+    process.start(program, arguments);
+    return process.waitForStarted(3000) && process.waitForFinished(5000)
+           && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+}
+
+bool writeLiveKeyboardFile(const QString &layout, const QString &variant)
+{
+    static const QRegularExpression safe(QStringLiteral("^[A-Za-z0-9_-]*$"));
+    if (!safe.match(layout).hasMatch() || !safe.match(variant).hasMatch())
+        return false;
+    QProcess process;
+    process.start(QStringLiteral("/usr/bin/sudo"), {QStringLiteral("-n"), QStringLiteral("/usr/bin/tee"),
+                                            QStringLiteral("/etc/profile.d/keyboard.sh")});
+    if (!process.waitForStarted(3000))
+        return false;
+    const QByteArray content = QStringLiteral("export XKB_DEFAULT_LAYOUT=%1\nexport XKB_DEFAULT_VARIANT=%2\n")
+                                   .arg(layout, variant).toUtf8();
+    process.write(content);
+    process.closeWriteChannel();
+    if (!process.waitForFinished(5000) || process.exitStatus() != QProcess::NormalExit
+        || process.exitCode() != 0)
+        return false;
+    return runTool(QStringLiteral("/usr/bin/sudo"), {QStringLiteral("-n"), QStringLiteral("/usr/bin/chmod"),
+                                             QStringLiteral("0644"), QStringLiteral("/etc/profile.d/keyboard.sh")});
 }
 }
 
@@ -199,11 +240,27 @@ QList<RegionChoice> keyboardChoices()
 
 QString systemKeyboard(const QList<RegionChoice> &choices)
 {
-    const auto config = readLines(keyboardConfigPath()).join(' ');
-    static const QRegularExpression layoutField(QStringLiteral(R"re(\blayout:\s*"([^"]*)")re"));
-    static const QRegularExpression variantField(QStringLiteral(R"re(\bvariant:\s*"([^"]*)")re"));
-    const auto layout = layoutField.match(config).captured(1).section(',', 0, 0);
-    const auto variant = variantField.match(config).captured(1).section(',', 0, 0);
+    QString layout;
+    QString variant;
+    if (desktopEdition().isEmpty()) {
+        const auto config = readLines(keyboardConfigPath()).join(' ');
+        static const QRegularExpression layoutField(QStringLiteral(R"re(\blayout:\s*"([^"]*)")re"));
+        static const QRegularExpression variantField(QStringLiteral(R"re(\bvariant:\s*"([^"]*)")re"));
+        layout = layoutField.match(config).captured(1).section(',', 0, 0);
+        variant = variantField.match(config).captured(1).section(',', 0, 0);
+    } else {
+        const auto file = readLines(QStringLiteral("/etc/profile.d/keyboard.sh")).join('\n');
+        static const QRegularExpression layoutLine(
+            QStringLiteral(R"re((?:^|\n)\s*(?:export\s+)?XKB_DEFAULT_LAYOUT=["']?([^"'\s]*)["']?)re"));
+        static const QRegularExpression variantLine(
+            QStringLiteral(R"re((?:^|\n)\s*(?:export\s+)?XKB_DEFAULT_VARIANT=["']?([^"'\s]*)["']?)re"));
+        layout = layoutLine.match(file).captured(1);
+        variant = variantLine.match(file).captured(1);
+        if (layout.isEmpty())
+            layout = qEnvironmentVariable("XKB_DEFAULT_LAYOUT");
+        if (variant.isEmpty())
+            variant = qEnvironmentVariable("XKB_DEFAULT_VARIANT");
+    }
     const auto id = variant.isEmpty() ? layout : layout + '+' + variant;
     return includes(choices, id) ? id : QStringLiteral("us");
 }
@@ -214,13 +271,45 @@ bool applyLiveKeyboard(const QString &id)
         return true;
 
     const auto parts = id.split('+');
-    const auto path = keyboardConfigPath();
-    if (!QDir().mkpath(QFileInfo(path).path()))
+    const auto layout = parts.value(0);
+    const auto variant = parts.value(1);
+    const auto edition = desktopEdition();
+    if (edition.isEmpty()) {
+        const auto path = keyboardConfigPath();
+        if (!QDir().mkpath(QFileInfo(path).path()))
+            return false;
+        QSaveFile file(path);
+        const auto config = QStringLiteral("(rules: \"evdev\", model: \"\", layout: \"%1\", variant: \"%2\", options: None)\n")
+                                .arg(layout, variant).toUtf8();
+        return file.open(QIODevice::WriteOnly) && file.write(config) == config.size() && file.commit();
+    }
+    if (!writeLiveKeyboardFile(layout, variant))
         return false;
-    QSaveFile file(path);
-    const auto config = QStringLiteral("(rules: \"evdev\", model: \"\", layout: \"%1\", variant: \"%2\", options: None)\n")
-                            .arg(parts.value(0), parts.value(1)).toUtf8();
-    return file.open(QIODevice::WriteOnly) && file.write(config) == config.size() && file.commit();
+    if (edition == QStringLiteral("hyprland")) {
+        QProcess process;
+        process.start(QStringLiteral("hyprctl"), {QStringLiteral("eval"),
+            QStringLiteral("hl.config({ input = { kb_layout = '%1', kb_variant = '%2' } })")
+                .arg(layout, variant)});
+        return process.waitForStarted(3000) && process.waitForFinished(5000)
+               && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0
+               && process.readAllStandardOutput().trimmed() == "ok";
+    }
+    if (edition == QStringLiteral("umbriel")) {
+        const auto tomlString = [](const QString &value) {
+            auto escaped = value;
+            escaped.replace('\\', QStringLiteral("\\\\")).replace('"', QStringLiteral("\\\""));
+            return QStringLiteral("\"%1\"").arg(escaped);
+        };
+        return runTool(QStringLiteral("/usr/bin/umbriel"),
+                       {QStringLiteral("msg"), QStringLiteral("config"), QStringLiteral("set"),
+                        QStringLiteral("input.keyboard.layout"), tomlString(layout)})
+               && runTool(QStringLiteral("/usr/bin/umbriel"),
+                          {QStringLiteral("msg"), QStringLiteral("config"), QStringLiteral("set"),
+                           QStringLiteral("input.keyboard.variant"), tomlString(variant)});
+    }
+    // Niri cannot replace its keyboard layout at runtime. The saved profile
+    // applies on the next session; installation always writes it for boot.
+    return true;
 }
 
 RegionChoice chooseRegion(QWidget *parent, const QString &title, const QString &placeholder,

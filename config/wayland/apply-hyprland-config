@@ -1,0 +1,105 @@
+#!/usr/bin/bash
+# Install a Hyprland configuration from the image templates.
+# The live home directory is never copied.
+set -euo pipefail
+
+die() { printf 'hyprland-config: %s\n' "$*" >&2; exit 1; }
+
+user_only=0
+root=
+user_name=
+choice=
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --user-only) user_only=1; shift ;;
+        --root) root=${2:-}; shift 2 ;;
+        --user) user_name=${2:-}; shift 2 ;;
+        --choice) choice=${2:-}; shift 2 ;;
+        *) die 'usage: apply-hyprland-config --user-only | --root ROOT --user USER --choice end4|fresh' ;;
+    esac
+done
+
+valid_choice() {
+    [[ $choice == fresh || $choice == end4 ]]
+}
+
+own_tree() {
+    local home=$1 uid gid path
+    uid=$(awk -F: -v user="$user_name" '$1 == user { print $3; exit }' "$root/etc/passwd")
+    gid=$(awk -F: -v user="$user_name" '$1 == user { print $4; exit }' "$root/etc/passwd")
+    [[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || die 'The user account is missing'
+    for path in "$home/.config" "$home/.local"; do
+        if [[ -e $path ]]; then chown -R "$uid:$gid" "$path"; fi
+    done
+}
+
+install_choice() {
+    local sysroot=$1 home=$2
+    case $choice in
+        fresh)
+            [[ -f $sysroot/usr/share/silen/hyprland/fresh/hyprland.lua ]] ||
+                die 'Fresh Hyprland configuration is not on this image'
+            if [[ $user_only == 0 || ! -e $home/.config/hypr/hyprland.lua ]]; then
+                install -d -m 0755 "$home/.config/hypr"
+                install -m 0644 "$sysroot/usr/share/silen/hyprland/fresh/hyprland.lua" \
+                    "$home/.config/hypr/hyprland.lua"
+            fi
+            if ((user_only == 0)); then
+                rm -rf -- "$home/.config/quickshell/ii"
+                rm -f "$home/.config/systemd/user/default.target.wants/quickshell.service" \
+                    "$home/.config/systemd/user/default.target.wants/illogical-impulse.service" \
+                    "$home/.local/share/icons/illogical-impulse.svg" \
+                    "$home/.local/share/konsole/Profile 1.profile" \
+                    "$home/.local/share/kxmlgui5/konsole/sessionui.rc"
+            fi
+            ;;
+        end4)
+            local payload=$sysroot/usr/share/silen/hyprland/end-4
+            [[ -f $payload/READY && -d $payload/config/hypr && -d $payload/config/quickshell/ii &&
+                -f $payload/config/quickshell/ii/modules/common/widgets/shapes/material-shapes.js ]] ||
+                die 'end-4 desktop payload is not on this image'
+            if find "$payload" -type l | grep -q .; then
+                die 'end-4 payload contains symlinks'
+            fi
+            if [[ $user_only == 0 || ! -e $home/.config/hypr/hyprland.lua || ! -d $home/.config/quickshell/ii ||
+                ! -e $home/.local/share/icons/illogical-impulse.svg ]]; then
+                install -d -m 0755 "$home/.config" "$home/.local/share"
+                cp -a "$payload/config/." "$home/.config/"
+                if [[ -d $payload/local/share ]]; then
+                    cp -a "$payload/local/share/." "$home/.local/share/"
+                fi
+            fi
+            install -d -m 0755 "$home/.config/illogical-impulse" \
+                "$home/.local/state/quickshell/user" \
+                "$home/.local/state/quickshell/user/generated"
+            ;;
+        *) die 'Unknown Hyprland configuration' ;;
+    esac
+    [[ -s $home/.config/hypr/hyprland.lua ]] || die 'Hyprland configuration was not installed'
+    if [[ $choice == end4 && ! -d $home/.config/quickshell/ii ]]; then
+        die 'end-4 Quickshell configuration was not installed'
+    fi
+    if [[ $choice == fresh && -e $home/.config/quickshell/ii ]]; then
+        die 'Fresh Hyprland installed the end-4 shell'
+    fi
+}
+
+if ((user_only)); then
+    [[ -n ${HOME:-} && $HOME == /* && $HOME != / ]] || die 'HOME is not set'
+    [[ -f /etc/silen/desktop-config ]] || die 'Hyprland configuration is not selected'
+    choice=$(tr -d '[:space:]' < /etc/silen/desktop-config)
+    valid_choice || die 'Hyprland configuration is not end4 or fresh'
+    install_choice / "$HOME"
+    exit 0
+fi
+
+[[ -n $root && $root == /* && -d $root ]] || die 'The target root is missing'
+[[ $user_name =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || die 'Invalid username'
+valid_choice || die 'Choose end4 or fresh'
+home=$root/home/$user_name
+[[ -d $home ]] || die 'The user home directory is missing'
+install -d -m 0755 "$root/etc/silen"
+printf '%s\n' "$choice" > "$root/etc/silen/desktop-config"
+chmod 0644 "$root/etc/silen/desktop-config"
+install_choice "$root" "$home"
+own_tree "$home"

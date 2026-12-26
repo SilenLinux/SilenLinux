@@ -1,0 +1,32 @@
+#!/usr/bin/bash
+set -eu
+desktop=$(</usr/share/silen/desktop)
+variables=(WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS MOZ_ENABLE_WAYLAND)
+if [[ -n ${LIBVA_DRIVER_NAME:-} ]]; then
+    variables+=(LIBVA_DRIVER_NAME __GLX_VENDOR_LIBRARY_NAME GBM_BACKEND)
+fi
+# Publish only variables that are actually set. A missing DISPLAY or
+# XDG_DATA_DIRS must not abort the rest of the session startup.
+set_variables=()
+for name in "${variables[@]}"; do
+    [[ -n ${!name:-} ]] && set_variables+=("$name")
+done
+if ((${#set_variables[@]})); then
+    dbus-update-activation-environment --systemd "${set_variables[@]}" ||
+        echo 'start-desktop: could not update the activation environment' >&2
+fi
+systemctl --user start silen-desktop.target ||
+    echo 'start-desktop: could not start silen-desktop.target' >&2
+systemctl --user start --no-block pipewire.service pipewire-pulse.service wireplumber.service
+systemctl --user start xdg-desktop-portal.service
+# Umbriel uses Noctalia for notifications. The other desktops use mako.
+if [[ $desktop != umbriel ]]; then
+    mako &
+fi
+DESKTOP_AUTOSTART_ID="" /usr/libexec/polkit-mate-authentication-agent-1 &
+if [[ -s /usr/share/silen/live-profile && -x /usr/libexec/silen/silen-installer-run ]]; then
+    echo 'starting the live installer'
+    /usr/libexec/silen/silen-installer-run --autostart &
+else
+    echo 'installed session; installer autostart skipped'
+fi

@@ -8,8 +8,13 @@ number of compile jobs. The default uses available memory and CPU cores.
 
 ```bash
 make iso
+make iso umbriel
+make iso niri
+make iso hyprland
 make nvidia-iso
+make nvidia-iso hyprland
 make nvidia-iso-legacy
+make nvidia-iso-legacy hyprland
 make kernel
 make kernel VERSION=7.3.8
 make kernel REBUILD=1
@@ -25,19 +30,24 @@ and the cached packages. A new kernel package revision keeps the previous
 archives available. The kernel release, module directory and headers all use
 the same revision. The ISO and Dracut initramfs have their own cache checks.
 
-The three ISO targets share the kernel and the installed base and desktop
-packages. The builder checks the cached root against its inputs and its
+The ISO targets reuse the selected kernel, package cache and compatible
+base system builds. The builder checks the cached root against its inputs and its
 SHA-256 before adding any profile-specific files. The standard image
-is `silen-linux-x86_64.iso`. The NVIDIA images add `-nvidia` or `-nvidia-legacy` before `-x86_64.iso`.
+is `out/silen-iso/silen-linux-x86_64.iso`. NVIDIA 610 is
+`out/nvidia-iso/silen-linux-nvidia-x86_64.iso`. NVIDIA 580 is
+`out/nvidia-legacy/silen-linux-nvidia-legacy-x86_64.iso`.
 Each image has a SHA-256 sidecar.
 
 Stage the desktop archives listed in `config/desktop.list` under
-`out/packages/`. A local `out/packages/desktop.list` overrides the selection.
-All three targets require the COSMIC archives. Desktop assembly uses
-`update-mime-database` and `update-desktop-database` from shared-mime-info
-and desktop-file-utils on the build host.
+`out/packages/`. For COSMIC, a local `out/packages/desktop.list`
+overrides that manifest. COSMIC, Umbriel, Niri and Hyprland each have
+their own complete, explicit package manifest; the build reads only the
+manifest for the edition being assembled and rejects entries from another
+desktop. Desktop assembly uses `update-mime-database` and
+`update-desktop-database` from shared-mime-info and desktop-file-utils on
+the build host.
 
-Use the full cosmic-applets package. It provides the network agent,
+On COSMIC use the full cosmic-applets package. It provides the network agent,
 panel buttons and dock application list. Panel defaults and favorites
 live under `/usr/share/cosmic`. User settings take precedence.
 
@@ -50,6 +60,75 @@ The builder checks their digests and fetches the published dependencies.
 
 The graphics packages use the independent Silen toolchain. The NVIDIA
 userspace libraries come from the vendor.
+
+## Wayland editions
+
+| Desktop | Build | Alias | Output |
+| --- | --- | --- | --- |
+| [Umbriel](https://github.com/noctalia-dev/umbriel) | `make iso umbriel` | `make iso-umbriel` | `out/silen-iso-umbriel/` |
+| [Niri](https://github.com/niri-wm/niri) | `make iso niri` | `make iso-niri` | `out/silen-iso-niri/` |
+| [Hyprland](https://github.com/hyprwm/Hyprland) | `make iso hyprland` | `make iso-hyprland` | `out/silen-iso-hyprland/` |
+| Niri, NVIDIA 610 | `make nvidia-iso niri` | | `out/nvidia-iso-niri/` |
+| Umbriel, NVIDIA 610 | `make nvidia-iso umbriel` | | `out/nvidia-iso-umbriel/` |
+| Hyprland, NVIDIA 610 | `make nvidia-iso hyprland` | | `out/nvidia-iso-hyprland/` |
+| Niri, NVIDIA 580 | `make nvidia-iso-legacy niri` | | `out/nvidia-legacy-niri/` |
+| Umbriel, NVIDIA 580 | `make nvidia-iso-legacy umbriel` | | `out/nvidia-legacy-umbriel/` |
+| Hyprland, NVIDIA 580 | `make nvidia-iso-legacy hyprland` | | `out/nvidia-legacy-hyprland/` |
+
+For each build, stage the SPKs listed in that edition's manifest:
+`config/wayland/umbriel.list`, `config/wayland/niri.list` or
+`config/wayland/hyprland.list`, in `out/packages/`. Each manifest is
+complete and explicit: it includes the shared Wayland base and the
+edition's compositor, applications and shell packages, and contains no
+COSMIC desktop or icon packages. The standard, NVIDIA 610 and NVIDIA 580
+variants of an edition use the same desktop manifest. These packages are
+local until signed repository publication. Recipes live in the
+[packages repository](https://github.com/SilenLinux/packages/tree/main/desktop).
+Use Silen build tools and libraries. Check each archive with `spk verify`.
+The builder runs `spk plan` and installs the packages through SPK. The
+root cache is keyed on the resolved package set, so a changed edition
+manifest rebuilds it and each image carries only its own desktop packages. The installer reads the edition
+from the image metadata and installs that desktop; the request has no
+desktop field, and the Welcome page shows the detected edition as
+information only. COSMIC images, including the NVIDIA COSMIC images, use
+the same fixed-profile rule. `make nvidia-iso hyprland` and
+`make nvidia-iso-legacy hyprland` use the same Wayland desktop and add the
+matching NVIDIA driver. Build one image at a time.
+
+The first live login starts the compositor on tty1. The installer opens
+once per live session. Installed systems use a password login on tty1.
+Desktop output goes to `$XDG_RUNTIME_DIR/desktop.log`. Use a 3D-capable
+VirtIO GPU with VirGL for QEMU tests. Niri skips software EGL devices.
+
+Niri and Umbriel use Super+Return for Kitty, Super+B for Firefox,
+Super+Q to close a window and Print for a screenshot. Niri uses
+Super+Space for Fuzzel and Super+Shift+Escape to exit; its Yambar bar
+opens NetworkManager's text interface from Network. Umbriel uses the
+stock Umbriel compositor with the native Noctalia shell. The graphical
+login screen uses Qt 6 and Quickshell. Super+Space toggles the Noctalia
+launcher, Super+Escape toggles
+the Noctalia session menu, and the volume and brightness keys call
+wpctl and brightnessctl. Noctalia provides the bar, wallpaper,
+notifications and control center. Super+Shift+Escape exits the Umbriel
+session. Neither edition ships COSMIC Files or the COSMIC icon theme.
+
+Hyprland uses the upstream example configuration. Hyprland writes it to
+the user config directory on first launch. Super+Q opens Kitty, Super+C
+closes a window, and Super with a number switches workspaces. The volume
+keys use wpctl. The brightness keys use brightnessctl where the hardware
+exposes a backlight. grim, slurp and wl-clipboard provide screenshots and
+the clipboard. Mako uses its upstream appearance. There is no custom bar
+or wallpaper.
+
+Niri and Hyprland use Mako for notifications; Umbriel uses Noctalia's
+notification service. The GTK portal provides file selection and settings.
+The wlr portal handles screenshot and screen sharing requests. The live
+image opens the installer once. An installed system does not.
+
+To check a local image, run `sha256sum -c silen-linux-niri-x86_64.iso.sha256`
+from its output directory, such as `out/silen-iso-niri/`.
+
+## NVIDIA profiles
 
 Choose NVIDIA 610 for a GPU on the [610 supported-products list](https://download.nvidia.com/XFree86/Linux-x86_64/610.57.04/README/supportedchips.html).
 Choose NVIDIA 580 for an older GPU on the [580 supported-products list](https://download.nvidia.com/XFree86/Linux-x86_64/580.196.11/README/supportedchips.html).
@@ -76,7 +155,7 @@ matching variable template. The test copies the template and attaches
 the ISO without a hard disk.
 
 ```bash
-(cd out/iso && sha256sum -c silen-linux-x86_64.iso.sha256)
+(cd out/silen-iso && sha256sum -c silen-linux-x86_64.iso.sha256)
 python3 iso/test-live.py "$OVMF_CODE" "$OVMF_VARS"
 ```
 
@@ -159,8 +238,8 @@ Use nmtui to join a network. Check the borders in both the console
 and COSMIC Terminal. Keep network names, addresses, serial numbers and
 passwords out of shared logs.
 
-The live image starts COSMIC on tty1 as `silen`. After logout, tty1
-returns to the regular login prompt. If startup fails, the login shell
+The live image starts the selected desktop on tty1 as `silen`. After logout, tty1
+returns to the regular login prompt. If COSMIC startup fails, the login shell
 stays open and prints the log location. Other terminals require login.
 
 An installer should provision accounts and the hostname for the target

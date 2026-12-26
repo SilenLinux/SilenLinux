@@ -1,0 +1,10 @@
+spawn-sh-at-startup "qs -c silen-greeter"
+hotkey-overlay { skip-at-startup; }
+debug {
+    disable-cursor-plane
+}
+layout {
+    gaps 0
+}
+binds {
+}

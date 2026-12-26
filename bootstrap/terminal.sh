@@ -68,6 +68,10 @@ if [[ ! -x "$sysroot/usr/bin/vim" ]]; then
         make DESTDIR="$sysroot" install
     )
 fi
+# Vim's default install leaves LINKIT as a no-op, so visudo has no /usr/bin/vi.
+if [[ -x "$sysroot/usr/bin/vim" && ! -e "$sysroot/usr/bin/vi" ]]; then
+    ln -s vim "$sysroot/usr/bin/vi"
+fi
 if [[ ! -x "$sysroot/usr/bin/fastfetch" ]]; then
     tar -xf /work/sources/2.72.0 -C "$scratch"
     cmake -S "$scratch/fastfetch-2.72.0" -B "$scratch/fastfetch" \

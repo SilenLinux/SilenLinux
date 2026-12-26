@@ -179,6 +179,13 @@ extract_system() {
     tar --numeric-owner --xattrs --xattrs-include='*' --acls --same-permissions -C "$2" -xpf -
 }
 
+session_bin_for() {
+    case $1 in
+        hyprland|Hyprland) printf '%s\n' Hyprland ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 
 if [[ ${1:-} == --list ]]; then
@@ -190,7 +197,7 @@ fi
 [[ $(findmnt -rnM / -o PROPAGATION) == private ]] || die 'Run the backend in a private mount namespace'
 [[ -d /sys/firmware/efi && $(uname -m) == x86_64 ]] || die 'Boot the installer in 64-bit UEFI mode'
 marker=1
-for fd in disk seq confirmation user host layout variant zone language locale password; do
+for fd in disk seq confirmation user host layout variant zone language locale password desktop; do
     IFS= read -r -d '' "$fd" || die 'The install request is incomplete'
 done
 [[ $confirmation == "ERASE $disk" ]] || die 'Disk erase confirmation does not match'
@@ -207,6 +214,10 @@ valid_password() {
     [[ -n $password && ${#password} -le 256 && $password != *[$'\r\n:']* ]]
 }
 valid_password || die 'Invalid password'
+case $desktop in
+    end4|fresh|image) ;;
+    *) die 'Invalid desktop configuration' ;;
+esac
 
 exec 9>/run/silen-installer.lock
 flock -n 9 || die 'An installation is already running'
@@ -259,14 +270,55 @@ grep -Eq '^ID=(silen|"silen")$' "$src/usr/lib/os-release" || die 'Unexpected sys
 [[ -f $src/usr/share/zoneinfo/$zone && -s $src/etc/spk/repository.toml ]] || die 'Missing timezone or SPK configuration'
 [[ -d $src/var/lib/spk && -s $src/etc/spk/root ]] || die 'Missing installed SPK database'
 [[ -u $src/usr/bin/sudo && $(stat -c '%u:%a' "$src/usr/bin/sudo") == 0:4755 ]] || die 'Trusted sudo is missing'
-for file in bash start-cosmic cosmic-comp firefox spk sudo visudo useradd userdel usermod groupadd groupdel chpasswd dracut \
-    greetd cosmic-greeter cosmic-greeter-daemon cosmic-greeter-start; do
+compositor=
+profile=$(<"$src/usr/share/silen/live-profile")
+# The edition is fixed by the trusted image metadata. The installer request
+# carries no desktop selection; the backend installs the image's own desktop.
+case $profile in
+    standard|nvidia|nvidia-legacy)
+        desktop_bins=(start-cosmic cosmic-comp greetd cosmic-greeter cosmic-greeter-daemon cosmic-greeter-start)
+        desktop_files=(etc/pam.d/cosmic-greeter etc/pam.d/greetd-greeter etc/greetd/cosmic-greeter.toml)
+        ;;
+    niri)
+        compositor=niri
+        desktop_bins=(niri kitty fuzzel yambar greetd qs)
+        desktop_files=(etc/profile.d/silen-wayland.sh usr/share/silen/desktop
+            usr/libexec/silen/start-desktop usr/libexec/silen/wayland-session
+            usr/libexec/silen/greeter-session etc/greetd/silen-greeter.toml
+            usr/share/silen/silen-greeter-installed.toml
+            etc/xdg/quickshell/silen-greeter/shell.qml
+            usr/share/silen/niri/config.kdl usr/share/silen/greeter/niri.kdl)
+        ;;
+    umbriel)
+        compositor=umbriel
+        desktop_bins=(umbriel start-umbriel kitty fuzzel greetd qs noctalia)
+        desktop_files=(etc/profile.d/silen-wayland.sh usr/share/silen/desktop
+            usr/libexec/silen/start-desktop usr/libexec/silen/wayland-session
+            usr/libexec/silen/greeter-session etc/greetd/silen-greeter.toml
+            usr/share/silen/silen-greeter-installed.toml
+            etc/xdg/quickshell/silen-greeter/shell.qml
+            etc/xdg/umbriel/config.toml usr/share/silen/greeter/umbriel.toml)
+        ;;
+    hyprland)
+        compositor=hyprland
+        desktop_bins=(Hyprland kitty fuzzel yambar greetd qs)
+        desktop_files=(etc/profile.d/silen-wayland.sh usr/share/silen/desktop
+            usr/libexec/silen/start-desktop usr/libexec/silen/wayland-session
+            usr/libexec/silen/greeter-session etc/greetd/silen-greeter.toml
+            usr/share/silen/silen-greeter-installed.toml
+            etc/xdg/quickshell/silen-greeter/shell.qml
+            usr/share/silen/greeter/hyprland.lua)
+        ;;
+    *) die 'Unknown desktop profile' ;;
+esac
+for file in bash firefox spk sudo visudo useradd userdel usermod groupadd groupdel chpasswd dracut "${desktop_bins[@]}"; do
     mode=$(stat -Lc %a "$src/usr/bin/$file") || die "System filesystem is missing $file"
     [[ -f $src/usr/bin/$file ]] && (( (8#$mode & 0111) != 0 )) || die "System filesystem cannot run $file"
 done
-for file in usr/bin/greetd usr/libexec/silen/silen-welcome usr/libexec/silen/silen-welcome-run \
-    usr/share/applications/org.silenlinux.Welcome.desktop usr/lib/silen/qt6/plugins/platforms/libqxcb.so \
-    etc/pam.d/cosmic-greeter etc/pam.d/greetd-greeter etc/greetd/cosmic-greeter.toml; do
+system_files=(usr/libexec/silen/silen-welcome usr/libexec/silen/silen-welcome-run
+    usr/share/applications/org.silenlinux.Welcome.desktop usr/lib/silen/qt6/plugins/platforms/libqxcb.so
+    "${desktop_files[@]}")
+for file in "${system_files[@]}"; do
     [[ -e $src/$file ]] || die "System filesystem is missing $file"
 done
 if awk -F: -v user="$user" '$1==user && $1!="silen" {found=1} END{exit !found}' "$src/etc/passwd"; then
@@ -280,8 +332,6 @@ kernels=("$src"/boot/vmlinuz-*)
 ((${#kernels[@]} == 1)) || die 'Expected exactly one installed kernel'
 release=${kernels[0]##*/vmlinuz-}
 [[ $release =~ ^[A-Za-z0-9._+-]+$ && -d $src/usr/lib/modules/$release ]] || die 'Kernel modules are missing'
-profile=$(<"$src/usr/share/silen/live-profile")
-[[ $profile == standard || $profile == nvidia || $profile == nvidia-legacy ]] || die 'Unknown graphics profile'
 
 step 'Preparing storage'
 boot=$(boot_disks) || die 'The live boot device could not be revalidated'
@@ -317,6 +367,10 @@ mount -o nosuid,nodev "$system" "$root"
 
 step 'Extracting the complete Silen system'
 extract_system "$src" "$root"
+if [[ -n ${compositor:-} && -f $src/usr/share/silen/sessions/$profile.desktop ]]; then
+    install -Dm644 "$src/usr/share/silen/sessions/$profile.desktop" \
+        "$root/usr/share/wayland-sessions/$profile.desktop"
+fi
 install -d -m755 "$root"/{dev,proc,sys,run,home,var/log,var/mail,var/spool/mail,boot/efi} "$root/etc/NetworkManager/system-connections"
 chmod 700 "$root/etc/NetworkManager/system-connections"
 install -d -m1777 "$root"/{tmp,var/tmp}
@@ -337,11 +391,18 @@ console_keymap=$layout${variant:+-$variant}
 printf 'KEYMAP=%s\nXKBLAYOUT=%s\nXKBVARIANT=%s\n' "$console_keymap" "$layout" "$variant" \
     > "$root/etc/vconsole.conf"
 install -Dm644 "$work/region/silen.map" "$root/usr/share/keymaps/xkb/$console_keymap.map"
-cosmic_config="$root/usr/local/share/cosmic/com.system76.CosmicComp/v1"
-install -d -m755 "$cosmic_config"
-printf '(rules: "evdev", model: "", layout: "%s", variant: "%s", options: None)\n' "$layout" "$variant" \
-    > "$cosmic_config/xkb_config"
-chmod 0644 "$root"/etc/{hostname,hosts,fstab,locale.conf,vconsole.conf} "$cosmic_config/xkb_config"
+if [[ -n ${compositor:-} ]]; then
+    printf 'export XKB_DEFAULT_LAYOUT=%q\nexport XKB_DEFAULT_VARIANT=%q\n' "$layout" "$variant" \
+        > "$root/etc/profile.d/keyboard.sh"
+    chmod 0644 "$root/etc/profile.d/keyboard.sh"
+else
+    cosmic_config="$root/usr/local/share/cosmic/com.system76.CosmicComp/v1"
+    install -d -m755 "$cosmic_config"
+    printf '(rules: "evdev", model: "", layout: "%s", variant: "%s", options: None)\n' "$layout" "$variant" \
+        > "$cosmic_config/xkb_config"
+    chmod 0644 "$cosmic_config/xkb_config"
+fi
+chmod 0644 "$root"/etc/{hostname,hosts,fstab,locale.conf,vconsole.conf}
 rm -f "$root/usr/share/silen/installer-locales" "$root/usr/share/silen/live-profile"
 ln -sfn "/usr/share/zoneinfo/$zone" "$root/etc/localtime"
 install -m644 /dev/null "$root/etc/machine-id"
@@ -354,17 +415,32 @@ rm -f "$root"/etc/xdg/autostart/silen-installer.desktop \
       "$root"/usr/libexec/silen/silen-installer "$root"/usr/libexec/silen/silen-installer-run \
       "$root"/usr/share/icons/hicolor/scalable/apps/silen.svg \
       "$root"/etc/profile.d/silen-cosmic.sh
-rm -rf "$root"/usr/local/share/cosmic/com.system76.CosmicAppList
-rm -f "$root"/etc/systemd/system/getty.target.wants/getty@tty1.service
-ln -sfn /dev/null "$root"/etc/systemd/system/getty@tty1.service
-ln -sfn ../../../../usr/lib/systemd/system/getty@.service \
-    "$root"/etc/systemd/system/getty.target.wants/getty@tty2.service
-rm -f "$root/etc/systemd/system/"{cosmic-greeter,cosmic-greeter-daemon}.service
-install -d "$root/etc/systemd/system/multi-user.target.wants"
-ln -sfn ../../../../usr/lib/systemd/system/cosmic-greeter.service \
-    "$root"/etc/systemd/system/multi-user.target.wants/cosmic-greeter.service
-ln -sfn ../../../../usr/lib/systemd/system/cosmic-greeter-daemon.service \
-    "$root"/etc/systemd/system/multi-user.target.wants/cosmic-greeter-daemon.service
+if [[ -n ${compositor:-} ]]; then
+    install -Dm644 "$root/usr/share/silen/silen-greeter-installed.toml" \
+        "$root/etc/greetd/silen-greeter.toml"
+    install -d "$root/etc/systemd/system/getty.target.wants" \
+        "$root/etc/systemd/system/multi-user.target.wants"
+    rm -f "$root/etc/systemd/system/getty.target.wants/getty@tty1.service"
+    ln -sfn /dev/null "$root/etc/systemd/system/getty@tty1.service"
+    ln -sfn ../../../../usr/lib/systemd/system/getty@.service \
+        "$root/etc/systemd/system/getty.target.wants/getty@tty2.service"
+    ln -sfn ../../../../usr/lib/systemd/system/silen-greeter.service \
+        "$root/etc/systemd/system/multi-user.target.wants/silen-greeter.service"
+else
+    install -Dm644 "$root/usr/share/silen/cosmic-greeter-installed.toml" \
+        "$root/etc/greetd/cosmic-greeter.toml"
+    rm -rf "$root"/usr/local/share/cosmic/com.system76.CosmicAppList
+    rm -f "$root"/etc/systemd/system/getty.target.wants/getty@tty1.service
+    ln -sfn /dev/null "$root"/etc/systemd/system/getty@tty1.service
+    ln -sfn ../../../../usr/lib/systemd/system/getty@.service \
+        "$root"/etc/systemd/system/getty.target.wants/getty@tty2.service
+    rm -f "$root/etc/systemd/system/"{cosmic-greeter,cosmic-greeter-daemon}.service
+    install -d "$root/etc/systemd/system/multi-user.target.wants"
+    ln -sfn ../../../../usr/lib/systemd/system/cosmic-greeter.service \
+        "$root"/etc/systemd/system/multi-user.target.wants/cosmic-greeter.service
+    ln -sfn ../../../../usr/lib/systemd/system/cosmic-greeter-daemon.service \
+        "$root"/etc/systemd/system/multi-user.target.wants/cosmic-greeter-daemon.service
+fi
 ln -sfn /usr/lib/systemd/system/graphical.target "$root/etc/systemd/system/default.target"
 
 step 'Creating the user account'
@@ -387,8 +463,48 @@ printf '%s:%s\n' "$user" "$password" | chroot "$root" chpasswd -c SHA512 ||
 unset password
 awk -F: -v user="$user" '$1==user && $2 ~ /^\$6\$/ {ok=1} END{exit !ok}' "$root/etc/shadow" ||
     die 'The account password is not stored correctly'
-printf '%s\n' 'root ALL=(ALL:ALL) ALL' '%silen-admin ALL=(ALL:ALL) ALL' > "$root/etc/sudoers"
-chmod 0440 "$root/etc/sudoers"
+secure='Defaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"'
+policy="$(mktemp)"
+grep -v '^silen ALL=(ALL) NOPASSWD: ALL$' "$root/etc/sudoers" > "$policy" ||
+    die 'The live sudoers file could not be read'
+if grep -q '^Defaults secure_path=' "$policy"; then
+    grep -qxF "$secure" "$policy" || die 'The sudoers secure_path is not the Silen path'
+else
+    printf '%s\n' "$secure" | cat - "$policy" > "$policy.next"
+    mv -T "$policy.next" "$policy"
+fi
+[[ $(grep -c '^Defaults secure_path=' "$policy") -eq 1 ]] ||
+    die 'sudoers secure_path must appear once'
+if ! grep -Eq '^[@#]includedir /etc/sudoers.d$' "$policy"; then
+    printf '%s\n' '@includedir /etc/sudoers.d' >> "$policy"
+fi
+if ! grep -q '^root ALL=' "$policy"; then
+    printf '%s\n' 'root ALL=(ALL:ALL) ALL' >> "$policy"
+fi
+install -m 0440 "$policy" "$root/etc/sudoers"
+rm -f "$policy"
+install -d -m 0750 "$root/etc/sudoers.d"
+rm -f "$root/etc/sudoers.d/10-silen-live"
+printf '%s\n' '%silen-admin ALL=(ALL:ALL) ALL' > "$root/etc/sudoers.d/10-silen-admin"
+chmod 0440 "$root/etc/sudoers.d/10-silen-admin"
+chown root:root "$root/etc/sudoers" "$root/etc/sudoers.d" "$root/etc/sudoers.d/10-silen-admin"
+if grep -Rqs '^Defaults secure_path=' "$root/etc/sudoers.d"; then
+    die 'sudoers.d repeats secure_path'
+fi
+install -d -m 0755 -o root -g root "$root/usr/local/bin" "$root/usr/local/sbin"
+if [[ -x $root/usr/bin/vim && ! -e $root/usr/bin/vi ]]; then
+    ln -s vim "$root/usr/bin/vi"
+fi
+[[ -x $root/usr/bin/vi ]] || die 'vi is not installed'
+if [[ $profile == hyprland ]]; then
+    [[ $desktop == end4 || $desktop == fresh ]] ||
+        die 'Choose the end-4 desktop or a fresh Hyprland configuration'
+    [[ -x /usr/libexec/silen/apply-hyprland-config ]] ||
+        die 'Hyprland configuration helper is missing'
+    /usr/libexec/silen/apply-hyprland-config --root "$root" --user "$user" --choice "$desktop"
+elif [[ $desktop != image ]]; then
+    die 'This image does not offer a desktop configuration choice'
+fi
 cat > "$root/etc/pam.d/sudo" <<'PAM'
 auth required pam_unix.so
 account required pam_unix.so
@@ -414,7 +530,7 @@ mount -t proc proc "$root/proc"
 mount -t sysfs -o ro,nosuid,nodev,noexec sysfs "$root/sys"
 args=(--force --no-hostonly --no-hostonly-cmdline --no-early-microcode)
 grub_args=
-if [[ $profile != standard ]]; then
+if [[ -f $src/usr/lib/modprobe.d/silen-nvidia-drm.conf ]]; then
     args+=(--omit-drivers nouveau --add-drivers 'nvidia nvidia-modeset nvidia-drm nvidia-uvm')
     grub_args='rd.driver.blacklist=nouveau modprobe.blacklist=nouveau'
 fi
@@ -438,11 +554,14 @@ install -d "$root/boot/efi/EFI/BOOT"
 [[ -s $root/boot/efi/EFI/BOOT/BOOTX64.EFI ]] || die 'GRUB did not produce an EFI loader'
 
 step 'Verifying the installed system'
-for file in usr/bin/bash usr/bin/cosmic-comp usr/bin/firefox usr/bin/spk usr/bin/sudo \
-    usr/bin/greetd usr/bin/cosmic-greeter usr/bin/cosmic-greeter-daemon \
-    usr/libexec/silen/silen-welcome usr/libexec/silen/silen-welcome-run \
-    usr/share/applications/org.silenlinux.Welcome.desktop \
-    etc/pam.d/cosmic-greeter etc/pam.d/greetd-greeter etc/greetd/cosmic-greeter.toml; do
+for file in usr/bin/bash usr/bin/firefox usr/bin/spk usr/bin/sudo "${desktop_bins[@]/#/usr/bin/}" "${system_files[@]}"; do
+    [[ -e $root/$file ]] || die "The installed system is missing $file"
+done
+for file in etc/xdg/fastfetch/config.jsonc usr/share/fastfetch/silen.txt \
+    etc/fonts/conf.d/60-silen-monospace.conf \
+    usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf \
+    usr/share/fonts/jetbrains-mono-nerd/JetBrainsMonoNerdFont-Regular.ttf \
+    usr/share/fonts/noto/NotoSansMono-Regular.ttf; do
     [[ -e $root/$file ]] || die "The installed system is missing $file"
 done
 [[ -s $root/boot/vmlinuz-$release ]] || die 'The installed kernel is missing'
@@ -455,12 +574,40 @@ grep -q "^$user:" "$root/etc/passwd" || die 'The installed system is missing the
 grep -q '^silen-admin:' "$root/etc/group" || die 'The installed system is missing the admin group'
 chroot "$root" id -nG "$user" | tr ' ' '\n' | grep -qx silen-admin ||
     die 'The user account is not in the admin group'
-grep -qF '%silen-admin ALL=(ALL:ALL) ALL' "$root/etc/sudoers" || die 'Password sudo is not configured'
+grep -qF '%silen-admin ALL=(ALL:ALL) ALL' "$root/etc/sudoers.d/10-silen-admin" ||
+    die 'Password sudo is not configured'
+grep -qxF 'Defaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' \
+    "$root/etc/sudoers" || die 'sudo secure_path is not configured'
+if [[ $profile == hyprland ]]; then
+    grep -qx "$desktop" "$root/etc/silen/desktop-config" ||
+        die 'Hyprland configuration was not recorded'
+    [[ -s $root/home/$user/.config/hypr/hyprland.lua ]] ||
+        die 'Hyprland configuration was not installed for the user'
+    if [[ $desktop == fresh && -e $root/home/$user/.config/quickshell/ii ]]; then
+        die 'Fresh Hyprland installed the end-4 shell'
+    fi
+    if [[ $desktop == end4 && ! -d $root/home/$user/.config/quickshell/ii ]]; then
+        die 'end-4 Quickshell configuration was not installed'
+    fi
+fi
 [[ $(stat -c '%u:%a' "$root/usr/bin/sudo") == 0:4755 ]] || die 'Installed sudo permissions are incorrect'
 [[ ! -e $root/usr/libexec/silen/install-system && ! -e $root/usr/libexec/silen/silen-installer ]] ||
     die 'The live installer was copied to the installed system'
-[[ -L $root/etc/systemd/system/multi-user.target.wants/cosmic-greeter.service ]] ||
-    die 'The graphical login is not enabled'
+if [[ -n ${compositor:-} ]]; then
+    [[ -L $root/etc/systemd/system/multi-user.target.wants/silen-greeter.service ]] ||
+        die 'The graphical login is not enabled'
+    if grep -q initial_session "$root/etc/greetd/silen-greeter.toml"; then
+        die 'The installed system still logs in automatically'
+    fi
+    [[ -x $root/usr/bin/$(session_bin_for "$profile") ]] ||
+        die 'The image desktop session is not installed'
+else
+    [[ -L $root/etc/systemd/system/multi-user.target.wants/cosmic-greeter.service ]] ||
+        die 'The graphical login is not enabled'
+    if grep -q initial_session "$root/etc/greetd/cosmic-greeter.toml"; then
+        die 'The installed system still logs in automatically'
+    fi
+fi
 cmp "$src/etc/spk/repository.toml" "$root/etc/spk/repository.toml" || die 'The SPK repository configuration changed'
 [[ -f $root/usr/share/zoneinfo/$zone ]] || die 'The installed timezone data is missing'
 

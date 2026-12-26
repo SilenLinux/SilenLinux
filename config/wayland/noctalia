@@ -1,0 +1,22 @@
+#!/bin/sh
+# Noctalia Shell 4.5 entry point. Qt Wayland is set only for this process.
+set -eu
+config=${XDG_CONFIG_HOME:-$HOME/.config}/noctalia
+if [ ! -f "$config/settings.json" ]; then
+    mkdir -p "$config"
+    cp /usr/share/silen/noctalia/settings.json "$config/settings.json"
+fi
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/noctalia
+if [ ! -f "$cache/shell-state.json" ]; then
+    mkdir -p "$cache"
+    printf '%s\n' '{"changelogState":{"lastSeenVersion":"v4.5.0"}}' > "$cache/shell-state.json"
+fi
+wall=$HOME/Pictures/Wallpapers
+mkdir -p "$wall"
+if [ ! -e "$wall/silenlinux.png" ] && [ -f /usr/share/backgrounds/silen/silenlinux.png ]; then
+    ln -s /usr/share/backgrounds/silen/silenlinux.png "$wall/silenlinux.png"
+fi
+export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland}"
+export QT_PLUGIN_PATH="/usr/lib/qt6/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+export QML2_IMPORT_PATH="/usr/lib/qt6/qml${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
+exec /usr/bin/qs -c noctalia-shell "$@"

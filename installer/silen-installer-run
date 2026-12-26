@@ -1,7 +1,7 @@
 #!/usr/bin/bash
 if [[ ${1:-} == --autostart ]]; then
     [[ -s /usr/share/silen/live-profile && $USER == silen && -n $XDG_RUNTIME_DIR &&
-       -n $WAYLAND_DISPLAY && -n $DISPLAY ]] || exit 0
+       -n $WAYLAND_DISPLAY ]] || exit 0
     socket=$WAYLAND_DISPLAY
     [[ $socket == /* ]] || socket=$XDG_RUNTIME_DIR/$socket
     for attempt in {1..30}; do
@@ -12,7 +12,14 @@ if [[ ${1:-} == --autostart ]]; then
     mkdir -m 700 "$XDG_RUNTIME_DIR/silen-installer-${XDG_SESSION_ID:-${socket##*/}}" 2>/dev/null || exit 0
     shift
 fi
-export LD_LIBRARY_PATH=/usr/lib/silen/qt6/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+export LD_LIBRARY_PATH=/usr/lib/silen/qt6/lib
 export QT_PLUGIN_PATH=/usr/lib/silen/qt6/plugins
-export QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-xcb}
+export QT_QPA_PLATFORM_PLUGIN_PATH=$QT_PLUGIN_PATH/platforms
+if [[ -z ${QT_QPA_PLATFORM:-} ]]; then
+    if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+        export QT_QPA_PLATFORM=wayland
+    else
+        export QT_QPA_PLATFORM=xcb
+    fi
+fi
 exec /usr/libexec/silen/silen-installer "$@"

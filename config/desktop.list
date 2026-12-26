@@ -4,6 +4,9 @@ wayland-1.26.0-1-x86_64.spk
 freetype-2.15.0-1-x86_64.spk
 fontconfig-2.18.4-1-x86_64.spk
 dejavu-fonts-2.37-1-x86_64.spk
+jetbrains-mono-fonts-2.304-1-x86_64.spk
+jetbrains-mono-nerd-fonts-3.5.1-1-x86_64.spk
+noto-fonts-20230125-2-x86_64.spk
 libxau-1.0.12-1-x86_64.spk
 libxdmcp-1.1.5-1-x86_64.spk
 libxcb-1.17.0-1-x86_64.spk

@@ -1,0 +1,24 @@
+name=jetbrains-mono-fonts
+version=2.304
+release=1
+arch=x86_64
+description="JetBrains Mono monospaced font"
+license=OFL-1.1
+upstream_url="https://github.com/JetBrains/JetBrainsMono"
+depends=(fontconfig)
+source=("https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip")
+sha256sums=(6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf)
+local_source=src
+
+build() {
+    test -s "$srcdir/fonts/ttf/JetBrainsMono-Regular.ttf"
+    test -s "$srcdir/60-silen-monospace.conf"
+}
+
+package() {
+    install -d "$pkgdir/usr/share/fonts/jetbrains-mono"
+    install -m644 "$srcdir/fonts/ttf/JetBrainsMono-"*.ttf "$pkgdir/usr/share/fonts/jetbrains-mono/"
+    install -Dm644 "$srcdir/OFL.txt" "$pkgdir/usr/share/licenses/$name/LICENSE"
+    install -Dm644 "$srcdir/AUTHORS.txt" "$pkgdir/usr/share/doc/$name/AUTHORS"
+    install -Dm644 "$srcdir/60-silen-monospace.conf" "$pkgdir/etc/fonts/conf.d/60-silen-monospace.conf"
+}

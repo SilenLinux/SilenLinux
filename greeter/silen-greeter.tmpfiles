@@ -1,0 +1,2 @@
+d /var/lib/greeter 0750 greeter greeter
+d /run/greeter 0755 greeter greeter

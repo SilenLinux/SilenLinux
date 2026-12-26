@@ -1,0 +1,26 @@
+#!/usr/bin/bash
+# COSMIC session used by greetd. NVIDIA variables are exported first so
+# start-cosmic's login-shell restart inherits them.
+set -uo pipefail
+. /usr/libexec/silen/graphics-env
+log=${XDG_RUNTIME_DIR:-/tmp}/cosmic.log
+exec >>"$log" 2>&1
+printf 'start-cosmic-session: nvidia_gpu=%s\n' "$nvidia_gpu"
+for _ in $(seq 1 45); do
+    compgen -G '/dev/dri/card[0-9]*' >/dev/null && break
+    sleep 1
+done
+if ! compgen -G '/dev/dri/card[0-9]*' >/dev/null; then
+    printf 'COSMIC did not find a DRM device. Check journalctl -b -u silen-nvidia-devices.\n' >&2
+    exit 1
+fi
+if [[ ! -x /usr/bin/start-cosmic ]]; then
+    printf 'start-cosmic is missing\n' >&2
+    exit 1
+fi
+# Stay attached. greetd treats our exit as the end of the session.
+/usr/bin/start-cosmic
+status=$?
+printf 'COSMIC exited with status %s\n' "$status" >&2
+tail -n 40 "$log" >&2 || true
+exit "$status"

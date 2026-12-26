@@ -1,0 +1,8 @@
+[shell]
+polkit_agent = false
+
+[wallpaper]
+directory = "/usr/share/backgrounds/silen"
+
+[wallpaper.default]
+path = "/usr/share/backgrounds/silen/silenlinux.png"

@@ -1,0 +1,35 @@
+name=noto-fonts
+version=20230125
+release=2
+arch=x86_64
+description="Noto monospace fallback fonts"
+license=OFL-1.1
+upstream_url="https://github.com/notofonts/noto-fonts/commit/ffebf8c1ee449e544955a7e813c54f9b73848eac"
+depends=(fontconfig)
+source=(
+    "https://raw.githubusercontent.com/notofonts/noto-fonts/ffebf8c1ee449e544955a7e813c54f9b73848eac/unhinted/ttf/NotoSansMono/NotoSansMono-Regular.ttf"
+    "https://raw.githubusercontent.com/notofonts/noto-fonts/ffebf8c1ee449e544955a7e813c54f9b73848eac/unhinted/ttf/NotoSansMono/NotoSansMono-Bold.ttf"
+    "https://raw.githubusercontent.com/notofonts/noto-fonts/ffebf8c1ee449e544955a7e813c54f9b73848eac/LICENSE"
+)
+sha256sums=(
+    5f5d02214616ec855dff916d40d58bf87520be052dcdbc237d091f222c13aaa4
+    5874938c372e4f812a90c71e9bf77b7145a267baf2ca5f73d8981eed08a01eaa
+    0dab92d0544f7b233403f14b84a663bdbfa746982eda629e7f4f9ffe1b036feb
+)
+noextract=(
+    NotoSansMono-Regular.ttf
+    NotoSansMono-Bold.ttf
+    LICENSE
+)
+
+build() {
+    test -s "$srcdir/NotoSansMono-Regular.ttf"
+    test -s "$srcdir/NotoSansMono-Bold.ttf"
+    test -s "$srcdir/LICENSE"
+}
+
+package() {
+    install -d "$pkgdir/usr/share/fonts/noto"
+    install -m644 "$srcdir"/NotoSansMono-*.ttf "$pkgdir/usr/share/fonts/noto/"
+    install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$name/LICENSE"
+}

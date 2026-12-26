@@ -13,7 +13,15 @@ cd SilenLinux
 make iso
 ```
 
-The build saves the ISO and its SHA-256 checksum under `out/iso/`.
+For the Wayland editions, use `make iso umbriel`, `make iso niri`
+or `make iso hyprland` after staging the [desktop packages](docs/build.md#wayland-editions).
+Use `make nvidia-iso niri`, `make nvidia-iso umbriel` or
+`make nvidia-iso hyprland` for the corresponding edition with NVIDIA 610.
+
+The build saves each ISO and its SHA-256 checksum in its own directory
+under `out/`. COSMIC goes in `out/silen-iso/`, `out/nvidia-iso/` and
+`out/nvidia-legacy/`. A Wayland edition adds its name, as in
+`out/silen-iso-umbriel/` or `out/nvidia-legacy-niri/`.
 Later builds reuse compiled components.
 
 With the desktop packages available, `make iso` uses Mesa and open
@@ -23,7 +31,8 @@ See the [build guide](docs/build.md) for the current desktop build status
 and NVIDIA compatibility links.
 
 Log in to the live console as `silen` with password `silen`. The root
-account is locked. Desktop images start COSMIC after signing in on tty1.
+password is `2010`. The live image signs in on tty1 and starts the selected desktop.
+Install Silen opens once. You can reopen it from the application launcher.
 Use Ctrl+Alt+F2 for a regular console. Wired DHCP uses NetworkManager.
 Run `sudo nmtui` to
 choose a Wi-Fi network or `sudo nmcli --ask device wifi connect "NETWORK_NAME"`.

@@ -78,7 +78,7 @@ resources() {
     disk="$(df -Pk -- "$out" | awk 'NR == 2 {print $4}')"
     memory="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
     (( disk >= $1 * 1048576 )) || die "at least $1 GiB of free space under out/ is required for this build"
-    (( memory >= 1572864 )) || die "at least 1.5 GiB of available RAM is required for this build"
+    (( memory >= 786432 )) || die "at least 768 MiB of available RAM is required for this build"
 }
 
 case "$1" in

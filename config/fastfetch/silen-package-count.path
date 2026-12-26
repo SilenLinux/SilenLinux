@@ -1,0 +1,5 @@
+[Unit]
+Description=Refresh the package count after SPK transactions
+
+[Path]
+PathChanged=/var/lib/spk/installed.json

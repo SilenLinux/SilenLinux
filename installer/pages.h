@@ -5,8 +5,12 @@
 
 #include <QWidget>
 
+class QButtonGroup;
+class QRadioButton;
+
 class QFormLayout;
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -47,12 +51,15 @@ private:
 class WelcomePage : public Page {
     Q_OBJECT
 public:
-    explicit WelcomePage(QWidget *parent = nullptr);
+    explicit WelcomePage(const QString &liveProfile, QWidget *parent = nullptr);
     QString title() const override;
     QString subtitle() const override;
     bool validate() override;
     QWidget *initialFocus() override;
-    void setProfile(const QString &profile);
+    void applyTo(InstallerState &state) const;
+
+private:
+    QString m_profile;
 };
 
 class RegionPage : public Page {
@@ -126,6 +133,28 @@ private:
     QLineEdit *m_password = nullptr;
     QLineEdit *m_confirm = nullptr;
     QCheckBox *m_showPassword = nullptr;
+};
+
+class DesktopPage : public Page {
+    Q_OBJECT
+public:
+    explicit DesktopPage(const QString &profile, QWidget *parent = nullptr);
+    QString title() const override;
+    QString subtitle() const override;
+    bool validate() override;
+    QWidget *initialFocus() override;
+    bool canContinue() const override;
+    void applyTo(InstallerState &state) const;
+
+signals:
+    void selectionChanged();
+
+private:
+    QString m_profile;
+    QString m_choice;
+    bool m_end4Available = false;
+    QRadioButton *m_end4 = nullptr;
+    QRadioButton *m_fresh = nullptr;
 };
 
 class ReviewPage : public Page {

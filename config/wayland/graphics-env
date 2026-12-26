@@ -1,0 +1,17 @@
+# NVIDIA Wayland variables, set only when a NVIDIA GPU is present.
+# A virtual machine booted from an NVIDIA image keeps the Mesa defaults.
+nvidia_gpu=0
+if [ -f /usr/lib/modprobe.d/silen-nvidia-drm.conf ]; then
+    for card in /sys/class/drm/card[0-9]*; do
+        [ -f "$card/device/vendor" ] || continue
+        if [ "$(cat "$card/device/vendor")" = 0x10de ]; then
+            nvidia_gpu=1
+            break
+        fi
+    done
+fi
+if [ "$nvidia_gpu" -eq 1 ]; then
+    export LIBVA_DRIVER_NAME=nvidia
+    export __GLX_VENDOR_LIBRARY_NAME=nvidia
+    export GBM_BACKEND=nvidia-drm
+fi

@@ -1,0 +1,6 @@
+[Unit]
+Description=Count installed SPK packages
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash -o pipefail -c 'spk --plain ls | wc -l > /run/silen-package-count.new && mv /run/silen-package-count.new /run/silen-package-count'

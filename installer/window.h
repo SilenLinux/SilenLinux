@@ -15,6 +15,7 @@ class WelcomePage;
 class RegionPage;
 class StoragePage;
 class AccountPage;
+class DesktopPage;
 class ReviewPage;
 class ProgressPage;
 class CompletionPage;
@@ -34,8 +35,12 @@ protected:
     void closeEvent(QCloseEvent *event) override;
 
 private:
-    enum PageIndex { WelcomeIndex, RegionIndex, StorageIndex, AccountIndex,
+    enum PageIndex { WelcomeIndex, RegionIndex, StorageIndex, AccountIndex, DesktopIndex,
                      ReviewIndex, ProgressIndex, CompletionIndex, PageCount };
+
+    bool hyprlandEdition() const;
+    int nextIndex(int index) const;
+    int previousIndex(int index) const;
 
     void buildUi();
     void setPage(int index);
@@ -58,6 +63,7 @@ private:
     RegionPage *m_region = nullptr;
     StoragePage *m_storage = nullptr;
     AccountPage *m_account = nullptr;
+    DesktopPage *m_desktop = nullptr;
     ReviewPage *m_review = nullptr;
     ProgressPage *m_progress = nullptr;
     CompletionPage *m_completion = nullptr;

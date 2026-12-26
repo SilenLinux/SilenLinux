@@ -24,12 +24,21 @@ extracts the verified SquashFS system from the live medium. It removes the
 live user, live autologin and installer files from the installed system. The
 new account uses password-based sudo through `silen-admin`.
 
-The live image boots COSMIC directly. Installed systems use the COSMIC
-greeter with greetd on VT 1, with a getty fallback on VT 2. Silen Welcome
-opens on the first graphical login only.
+The edition is fixed by the image. The Welcome page shows the detected
+edition as information only; it cannot be changed. The install request has
+no desktop field. The backend reads `/usr/share/silen/live-profile` from the
+verified SquashFS and installs the desktop that belongs to that image.
 
-The helper receives a NUL-delimited request on stdin in this order: disk
-path, disk sequence, literal `ERASE` followed by the disk path, username,
-hostname, layout, timezone and password. Test installation only in a
-disposable virtual machine with a blank disk and the ISO as optical media.
+After installation, COSMIC uses its greeter with greetd on VT 1, with a
+getty on VT 2. Silen Welcome opens on the first COSMIC login. On Umbriel,
+Niri and Hyprland, log in on tty1 to start the desktop.
+
+The helper reads NUL-terminated fields from stdin in this order. Send the
+disk path, disk sequence, `ERASE <disk path>`, username, hostname, keyboard
+layout, keyboard variant, timezone, language, locale and password. The
+desktop and graphics variant come only from the image metadata
+(`/usr/share/silen/live-profile` and `/usr/share/silen/graphics-profile`).
+
+Test installation only in a disposable virtual machine with a blank disk
+and the ISO as optical media.
 Never put the test password in arguments, logs or serial command history.

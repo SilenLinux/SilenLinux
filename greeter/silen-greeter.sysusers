@@ -1,0 +1,5 @@
+g video -
+g render -
+u greeter - "Silen Greeter" /var/lib/greeter /usr/bin/nologin
+m greeter video
+m greeter render

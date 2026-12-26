@@ -1,0 +1,45 @@
+#!/usr/bin/bash
+# Display manager session. It runs as the greeter user and only starts the login shell.
+set -uo pipefail
+. /usr/libexec/silen/graphics-env
+if [[ -r /etc/profile.d/keyboard.sh ]]; then
+    # shellcheck disable=SC1091
+    . /etc/profile.d/keyboard.sh
+fi
+export XDG_SESSION_TYPE=wayland
+export QT_QPA_PLATFORM=wayland
+export QT_PLUGIN_PATH="/usr/lib/qt6/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+export QML2_IMPORT_PATH="/usr/lib/qt6/qml${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
+desktop=$(</usr/share/silen/desktop)
+log() { printf 'greeter-session: %s\n' "$*" >&2; }
+if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+    log "Hyprland is already running in this session"
+    exit 1
+fi
+drm=0
+for _ in $(seq 1 20); do
+    if compgen -G '/dev/dri/card[0-9]*' >/dev/null; then
+        drm=1
+        break
+    fi
+    sleep 0.1
+done
+if ((drm)); then
+    log "DRM device is present"
+else
+    log "no DRM device after 2s; starting the compositor anyway"
+fi
+case $desktop in
+    Hyprland)
+        exec Hyprland --config /usr/share/silen/greeter/hyprland.lua
+        ;;
+    umbriel)
+        if [[ -z ${DBUS_SESSION_BUS_ADDRESS:-} ]] && command -v dbus-run-session >/dev/null 2>&1; then
+            exec dbus-run-session -- /usr/bin/umbriel -c /usr/share/silen/greeter/umbriel.toml
+        fi
+        exec /usr/bin/umbriel -c /usr/share/silen/greeter/umbriel.toml
+        ;;
+    *)
+        exec niri -c /usr/share/silen/greeter/niri.kdl
+        ;;
+esac

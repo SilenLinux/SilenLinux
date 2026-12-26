@@ -1,8 +1,7 @@
 # Release-specific values. Keep general project text generic.
 NAME="Silen Linux"
 ID=silen
-VERSION="2.0 (Event Horizon)"
-VERSION_ID="2.0"
-VERSION_CODENAME=event-horizon
-PRETTY_NAME="Silen Linux 2.0 (Event Horizon)"
+VERSION="2.5 Afterglow"
+VERSION_ID="2.5"
+PRETTY_NAME="Silen Linux 2.5 Afterglow"
 HOME_URL="https://silenlinux.org"

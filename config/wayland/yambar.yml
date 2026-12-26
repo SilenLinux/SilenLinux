@@ -1,0 +1,24 @@
+bar:
+  height: 32
+  location: top
+  margin: 14
+  spacing: 10
+  font: DejaVu Sans:pixelsize=13
+  foreground: e7eaedff
+  background: 0b0e11ff
+  left:
+    - label:
+        content:
+          string: {text: Silen, foreground: 9db4c7ff, on-click: fuzzel}
+    - label:
+        content:
+          string: {text: Terminal, on-click: kitty}
+  right:
+    - label:
+        content:
+          string: {text: Network, on-click: "kitty nmtui"}
+    - clock:
+        date-format: "%a %d %b"
+        time-format: "%H:%M"
+        content:
+          string: {text: "{date}    {time}"}

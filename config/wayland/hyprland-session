@@ -1,0 +1,118 @@
+#!/usr/bin/bash
+set -uo pipefail
+
+log() { printf 'hyprland-session: %s\n' "$*"; }
+
+if [[ ! -x /usr/bin/start-hyprland ]]; then
+    log "start-hyprland is missing"
+    exit 1
+fi
+
+# shellcheck disable=SC1091
+. /usr/libexec/silen/graphics-env
+if ((nvidia_gpu)); then
+    # Aquamarine uses GBM. These are the upstream NVIDIA Wayland variables.
+    # They are set only when an NVIDIA device is present, so a virtual GPU
+    # on an NVIDIA image still uses Mesa.
+    export LIBVA_DRIVER_NAME=nvidia
+    export __GLX_VENDOR_LIBRARY_NAME=nvidia
+    export GBM_BACKEND=nvidia-drm
+    log "NVIDIA device present; Wayland driver environment enabled"
+else
+    log "using the default graphics stack"
+fi
+
+export XDG_CURRENT_DESKTOP=Hyprland
+export XDG_SESSION_DESKTOP=Hyprland
+export XDG_SESSION_TYPE=wayland
+export MOZ_ENABLE_WAYLAND=1
+
+if [[ ${1:-} == --ready ]]; then
+    [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} && -n ${WAYLAND_DISPLAY:-} ]] || exit 1
+    desktop_config=${2:-}
+    if [[ $desktop_config == end4 ]]; then
+        flock -no "$XDG_RUNTIME_DIR/silen-ii.lock" /usr/bin/qs -c ii &
+    fi
+    session_env=(XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS MOZ_ENABLE_WAYLAND)
+    if ((nvidia_gpu)); then
+        session_env+=(LIBVA_DRIVER_NAME __GLX_VENDOR_LIBRARY_NAME GBM_BACKEND)
+    fi
+    if command -v dbus-update-activation-environment >/dev/null; then
+        timeout 2s dbus-update-activation-environment --systemd "${session_env[@]}" ||
+            log "could not publish the session environment"
+    else
+        timeout 2s systemctl --user import-environment "${session_env[@]}" ||
+            log "could not import the session environment"
+    fi
+    if ((nvidia_gpu)); then
+        export LIBVA_DRIVER_NAME=nvidia __GLX_VENDOR_LIBRARY_NAME=nvidia GBM_BACKEND=nvidia-drm
+        # Auto leaves hardware cursors enabled on a single NVIDIA GPU.
+        [[ $(hyprctl eval 'hl.config({ cursor = { no_hardware_cursors = 1 } })') == ok ]] ||
+            log "could not select software cursors"
+    fi
+    if [[ ${XKB_DEFAULT_LAYOUT:-} =~ ^[A-Za-z0-9_-]+$ && ${XKB_DEFAULT_VARIANT:-} =~ ^[A-Za-z0-9_-]*$ ]]; then
+        [[ $(hyprctl eval "hl.config({ input = { kb_layout = '$XKB_DEFAULT_LAYOUT', kb_variant = '${XKB_DEFAULT_VARIANT:-}' } })") == ok ]] ||
+            log "could not apply the keyboard layout"
+    fi
+    # Portals require the graphical session. This target does not start a bar or wallpaper.
+    timeout 5s systemctl --user start --no-block pipewire.service pipewire-pulse.service wireplumber.service ||
+        log "PipeWire did not start"
+    timeout 5s systemctl --user start --no-block silen-desktop.target || log "desktop target did not start"
+    timeout 5s systemctl --user start --no-block xdg-desktop-portal.service || log "desktop portal did not start"
+    if [[ $desktop_config == fresh ]]; then
+        if [[ -x /usr/bin/swaybg && -f /usr/share/backgrounds/silen/silenlinux.png ]]; then
+            swaybg -i /usr/share/backgrounds/silen/silenlinux.png -m fill &
+        else
+            log "wallpaper helper is missing"
+        fi
+        if [[ -f /etc/xdg/yambar/config.yml ]]; then
+            yambar -c /etc/xdg/yambar/config.yml &
+        fi
+        if command -v mako >/dev/null; then
+            mako &
+        else
+            log "mako is not installed"
+        fi
+        if [[ -x /usr/libexec/polkit-mate-authentication-agent-1 ]]; then
+            DESKTOP_AUTOSTART_ID="" /usr/libexec/polkit-mate-authentication-agent-1 &
+        else
+            log "polkit authentication agent is missing"
+        fi
+    fi
+    if [[ -s /usr/share/silen/live-profile && -x /usr/libexec/silen/silen-installer-run ]]; then
+        log "starting the live installer"
+        /usr/libexec/silen/silen-installer-run --autostart
+        status=$?
+        if ((status)); then
+            log "installer autostart failed with status $status"
+        fi
+    else
+        log "installed session; installer autostart skipped"
+    fi
+    log "desktop helpers launched"
+    exit 0
+fi
+
+if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+    log "Hyprland is already running in this session"
+    exit 1
+fi
+
+desktop_config=fresh
+if [[ -f /etc/silen/desktop-config ]]; then
+    desktop_config=$(tr -d '[:space:]' < /etc/silen/desktop-config)
+fi
+case $desktop_config in
+    fresh|end4) ;;
+    *)
+        log "unknown desktop configuration: $desktop_config"
+        exit 1
+        ;;
+esac
+config_dir=${XDG_CONFIG_HOME:-$HOME/.config}/hypr
+if [[ ! -s $config_dir/hyprland.lua || ( $desktop_config == end4 && ! -d ${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/ii ) ]]; then
+    /usr/libexec/silen/apply-hyprland-config --user-only || exit 1
+fi
+log "desktop configuration is $desktop_config"
+
+exec flock -no "$XDG_RUNTIME_DIR/silen-hyprland.lock" /usr/bin/start-hyprland -- --config "$config_dir/hyprland.lua"

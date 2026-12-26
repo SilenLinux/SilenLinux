@@ -31,9 +31,10 @@ QString stepName(int index)
     case 1: return QStringLiteral("Region");
     case 2: return QStringLiteral("Storage");
     case 3: return QStringLiteral("Account");
-    case 4: return QStringLiteral("Review");
-    case 5: return QStringLiteral("Install");
-    case 6: return QStringLiteral("Finish");
+    case 4: return QStringLiteral("Desktop");
+    case 5: return QStringLiteral("Review");
+    case 6: return QStringLiteral("Install");
+    case 7: return QStringLiteral("Finish");
     default: return {};
     }
 }
@@ -95,7 +96,7 @@ void MainWindow::buildUi()
     brand->addWidget(brandTitle);
     brand->addStretch();
     side->addLayout(brand);
-    side->addSpacing(24);
+    side->addSpacing(16);
 
     for (int index = 0; index < PageCount; ++index) {
         auto *button = new QPushButton(stepName(index));
@@ -127,7 +128,7 @@ void MainWindow::buildUi()
 
     auto *header = new QWidget;
     auto *headerLayout = new QVBoxLayout(header);
-    headerLayout->setContentsMargins(24, 22, 24, 16);
+    headerLayout->setContentsMargins(24, 18, 24, 10);
     headerLayout->setSpacing(4);
     m_title = new QLabel;
     m_title->setObjectName(QStringLiteral("PageTitle"));
@@ -145,14 +146,15 @@ void MainWindow::buildUi()
     contentLayout->addWidget(rule);
 
     m_stack = new QStackedWidget;
-    m_welcome = new WelcomePage;
+    m_welcome = new WelcomePage(m_state.profile);
     m_region = new RegionPage;
     m_storage = new StoragePage;
     m_account = new AccountPage;
+    m_desktop = new DesktopPage(m_state.profile);
     m_review = new ReviewPage;
     m_progress = new ProgressPage;
     m_completion = new CompletionPage;
-    m_pages = {m_welcome, m_region, m_storage, m_account, m_review, m_progress, m_completion};
+    m_pages = {m_welcome, m_region, m_storage, m_account, m_desktop, m_review, m_progress, m_completion};
     for (auto *page : m_pages)
         m_stack->addWidget(page);
     contentLayout->addWidget(m_stack, 1);
@@ -160,7 +162,7 @@ void MainWindow::buildUi()
     auto *footer = new QWidget;
     footer->setObjectName(QStringLiteral("Footer"));
     auto *footerLayout = new QHBoxLayout(footer);
-    footerLayout->setContentsMargins(24, 12, 24, 12);
+    footerLayout->setContentsMargins(24, 10, 24, 10);
     footerLayout->setSpacing(10);
     m_footerNote = new QLabel;
     m_footerNote->setObjectName(QStringLiteral("Hint"));
@@ -180,7 +182,6 @@ void MainWindow::buildUi()
 
     layout->addWidget(content, 1);
 
-    m_welcome->setProfile(m_state.profile);
     connect(m_back, &QPushButton::clicked, this, &MainWindow::backClicked);
     connect(m_continue, &QPushButton::clicked, this, &MainWindow::continueClicked);
 }
@@ -196,6 +197,7 @@ void MainWindow::connectPages()
             m_state.clearSelection();
         updateNavigation();
     });
+    connect(m_desktop, &DesktopPage::selectionChanged, this, &MainWindow::updateNavigation);
     connect(m_review, &ReviewPage::confirmationChanged, this, &MainWindow::updateNavigation);
     connect(m_progress, &ProgressPage::backRequested, this, [this] {
         if (!m_installFailed)
@@ -285,7 +287,35 @@ void MainWindow::updateHeader()
     m_title->setText(page->title());
     m_subtitle->setText(page->subtitle());
     m_subtitle->setVisible(!page->subtitle().isEmpty());
-    m_footerNote->setText(QStringLiteral("Step %1 of %2").arg(m_current + 1).arg(PageCount));
+    int shown = m_current;
+    int total = PageCount;
+    if (!hyprlandEdition()) {
+        total -= 1;
+        if (m_current > DesktopIndex)
+            shown -= 1;
+    }
+    m_footerNote->setText(QStringLiteral("Step %1 of %2").arg(shown + 1).arg(total));
+}
+
+bool MainWindow::hyprlandEdition() const
+{
+    return m_state.profile == QStringLiteral("hyprland");
+}
+
+int MainWindow::nextIndex(int index) const
+{
+    int next = index + 1;
+    if (!hyprlandEdition() && next == DesktopIndex)
+        ++next;
+    return next;
+}
+
+int MainWindow::previousIndex(int index) const
+{
+    int previous = index - 1;
+    if (!hyprlandEdition() && previous == DesktopIndex)
+        --previous;
+    return previous;
 }
 
 void MainWindow::updateNavigation()
@@ -293,6 +323,8 @@ void MainWindow::updateNavigation()
     const bool busy = m_backend->busy();
     const bool completion = m_current == CompletionIndex;
     bool canContinue = !busy && !completion && m_current != ProgressIndex;
+    if (m_current == DesktopIndex)
+        canContinue = canContinue && m_desktop->canContinue();
     if (m_current == ReviewIndex)
         canContinue = canContinue && m_review->canContinue();
 
@@ -332,14 +364,17 @@ void MainWindow::updateSidebar()
             button->style()->polish(button);
         }
         const bool clickable = navigable && index < ProgressIndex && index <= m_furthest;
+        button->setVisible(hyprlandEdition() || index != DesktopIndex);
         button->setEnabled(clickable || active);
     }
 }
 
 void MainWindow::syncPagesToState()
 {
+    m_welcome->applyTo(m_state);
     m_region->applyTo(m_state);
     m_account->applyTo(m_state);
+    m_desktop->applyTo(m_state);
     if (const auto *disk = m_storage->selectedDisk()) {
         if (disk->eligible)
             m_state.selectDisk(*disk);
@@ -370,7 +405,7 @@ void MainWindow::continueClicked()
         startInstallation();
         return;
     }
-    setPage(m_current + 1);
+    setPage(nextIndex(m_current));
 }
 
 void MainWindow::backClicked()
@@ -379,7 +414,7 @@ void MainWindow::backClicked()
         m_current == ProgressIndex || m_current == CompletionIndex)
         return;
     syncPagesToState();
-    setPage(m_current - 1);
+    setPage(previousIndex(m_current));
 }
 
 void MainWindow::scanDisks()
@@ -442,6 +477,11 @@ void MainWindow::startInstallation()
         m_account->revealError();
         return;
     }
+    if (hyprlandEdition() && !m_desktop->validate()) {
+        setPage(DesktopIndex);
+        m_desktop->revealError();
+        return;
+    }
     syncPagesToState();
     m_review->setState(m_state);
     if (!m_review->validate()) {
@@ -469,6 +509,7 @@ void MainWindow::startInstallation()
     request.locale = m_state.locale;
     request.timezone = m_state.timezone;
     request.password = m_state.password;
+    request.desktop = hyprlandEdition() ? m_state.desktopConfig : QStringLiteral("image");
 
     m_installFailed = false;
     m_progress->begin(11);
@@ -497,8 +538,20 @@ void MainWindow::reboot()
         m_completion->setError(QStringLiteral("sudo is missing. Reboot manually."));
         return;
     }
-    if (!QProcess::startDetached(sudo, {QStringLiteral("-n"), QStringLiteral("systemctl"), QStringLiteral("reboot")}))
-        m_completion->setError(QStringLiteral("The reboot command could not be started. Reboot manually."));
+    auto *process = new QProcess(this);
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            m_completion->setError(QStringLiteral("The reboot command could not be started. Reboot manually."));
+            process->deleteLater();
+        }
+    });
+    connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this, process](int code, QProcess::ExitStatus status) {
+        if (code != 0 || status != QProcess::NormalExit)
+            m_completion->setError(QStringLiteral("Reboot failed. Reboot manually."));
+        process->deleteLater();
+    });
+    process->start(sudo, {QStringLiteral("-n"), QStringLiteral("/usr/bin/systemctl"), QStringLiteral("reboot")});
 }
 
 void MainWindow::resizeEvent(QResizeEvent *event)

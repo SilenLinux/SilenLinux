@@ -42,7 +42,10 @@ struct InstallerState {
     QString passwordConfirm;
 
     QString confirmation;
+    // Edition detected from the image metadata.
     QString profile;
+    // Hyprland only: "end4" or "fresh". Other editions send "image".
+    QString desktopConfig;
 
     const DiskInfo *selectedDisk() const;
     void selectDisk(const DiskInfo &disk);

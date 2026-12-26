@@ -1,0 +1,65 @@
+#!/usr/bin/bash
+# Graphical session for Niri, Umbriel and Hyprland.
+# greetd and a tty login both use this, so the same config applies to every user.
+set -uo pipefail
+. /usr/libexec/silen/graphics-env
+if [[ -r /etc/profile.d/keyboard.sh ]]; then
+    # shellcheck disable=SC1091
+    . /etc/profile.d/keyboard.sh
+fi
+
+desktop=$(</usr/share/silen/desktop)
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=$desktop
+export XDG_SESSION_DESKTOP=$desktop
+export MOZ_ENABLE_WAYLAND=1
+export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+
+log() { printf 'wayland-session: %s\n' "$*" >&2; }
+if ((nvidia_gpu)); then
+    log "NVIDIA device present; Wayland driver environment enabled"
+fi
+drm=0
+for _ in $(seq 1 20); do
+    if compgen -G '/dev/dri/card[0-9]*' >/dev/null; then
+        drm=1
+        break
+    fi
+    sleep 0.1
+done
+if ((drm)); then
+    log "DRM device is present"
+else
+    log "no DRM device after 2s; starting the compositor anyway"
+fi
+# Prefer the standard systemd user bus so the compositor's children share
+# it with the user services (PipeWire, portals). start-umbriel otherwise
+# creates a private dbus-run-session bus when this variable is unset.
+if [[ -z ${DBUS_SESSION_BUS_ADDRESS:-} && -n ${XDG_RUNTIME_DIR:-} ]]; then
+    for _ in $(seq 1 30); do
+        [[ -S $XDG_RUNTIME_DIR/bus ]] && break
+        sleep 0.1
+    done
+    if [[ -S $XDG_RUNTIME_DIR/bus ]]; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    else
+        log "user D-Bus socket was not ready; the compositor will start without it"
+    fi
+fi
+
+case $desktop in
+    niri)
+        exec niri --session -c /usr/share/silen/niri/config.kdl
+        ;;
+    umbriel)
+        export TERMINAL=kitty
+        exec /usr/bin/start-umbriel
+        ;;
+    Hyprland)
+        exec /usr/libexec/silen/hyprland-session
+        ;;
+    *)
+        log "unknown desktop $desktop"
+        exit 1
+        ;;
+esac

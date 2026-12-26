@@ -8,6 +8,63 @@ root="$out/rootfs"
 image="${SILEN_DEV_IMAGE:-localhost/silen-dev:trixie}"
 jobs="${JOBS:-$(nproc)}"
 die() { printf 'iso: %s\n' "$*" >&2; exit 1; }
+secure_path_line='Defaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"'
+stage_sudo_policy() {
+    local sudoers="$1/etc/sudoers" dropin="$1/etc/sudoers.d/10-silen-live" count
+    [[ -f $1/usr/bin/sudo && ! -L $1/usr/bin/sudo ]] ||
+        die "the independent root does not contain sudo"
+    [[ -f $sudoers ]] || die "the independent root does not contain sudoers"
+    # The file is mode 0440 after the first pass. The owner cannot open it
+    # for writing until the user write bit is restored.
+    chmod u+w "$sudoers"
+    if grep -q '^Defaults secure_path=' "$sudoers"; then
+        grep -qxF "$secure_path_line" "$sudoers" ||
+            die "sudoers secure_path is not the Silen path"
+    else
+        printf '%s\n%s\n' "$secure_path_line" "$(cat "$sudoers")" > "$sudoers.new"
+        mv -T "$sudoers.new" "$sudoers"
+        chmod u+w "$sudoers"
+    fi
+    count="$(grep -c '^Defaults secure_path=' "$sudoers")"
+    [[ $count == 1 ]] || die "sudoers secure_path must appear once"
+    if ! grep -Eq '^[@#]includedir /etc/sudoers.d$' "$sudoers"; then
+        printf '%s\n' '@includedir /etc/sudoers.d' >> "$sudoers"
+    fi
+    if ! grep -q '^root ALL=' "$sudoers"; then
+        printf '%s\n' 'root ALL=(ALL:ALL) ALL' >> "$sudoers"
+    fi
+    install -d -m 0750 "$1/etc/sudoers.d"
+    chmod u+w "$1/etc/sudoers.d"
+    rm -f "$1/etc/sudoers.d"/10-silen-admin "$dropin"
+    printf '%s\n' 'silen ALL=(ALL) NOPASSWD: ALL' > "$dropin"
+    chmod 0440 "$sudoers" "$dropin"
+    chmod 0750 "$1/etc/sudoers.d"
+    if grep -Rqs '^Defaults secure_path=' "$1/etc/sudoers.d"; then
+        die "sudoers.d repeats secure_path"
+    fi
+    install -d -m 0755 "$1/usr/local/bin" "$1/usr/local/sbin"
+    if [[ -x $1/usr/bin/vim && ! -e $1/usr/bin/vi ]]; then
+        ln -s vim "$1/usr/bin/vi"
+    fi
+    chmod 4755 "$1/usr/bin/sudo"
+}
+check_secure_path_dirs() {
+    local root=$1 dir mode bits
+    for dir in usr/local/sbin usr/local/bin usr/bin; do
+        [[ -d $root/$dir && ! -L $root/$dir ]] || die "$dir is not a real directory"
+        mode="$(stat -c '%a' "$root/$dir")"
+        [[ $mode == 755 ]] || die "$dir mode is $mode"
+    done
+    for dir in bin sbin usr/sbin; do
+        [[ -L $root/$dir ]] || die "$dir is not the merged /usr symlink"
+    done
+    for dir in usr/local/sbin usr/local/bin usr/sbin usr/bin sbin bin; do
+        mode="$(stat -L -c '%a' "$root/$dir")"
+        bits="${mode: -3}"
+        [[ $((8#${bits:1:1} & 2)) -eq 0 && $((8#${bits:2:1} & 2)) -eq 0 ]] ||
+            die "$dir is writable by group or other users"
+    done
+}
 hash_tree() {
     tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner "$@" -cf - . |
         sha256sum | cut -d' ' -f1
@@ -101,27 +158,39 @@ stage_qt_runtime() {
     key="$( { podman image inspect --format '{{.Id}}' "$image"; sed -n '/^stage_qt_runtime() {$/,/^}$/p' "$project/iso/build.sh"; } |
         sha256sum | cut -d' ' -f1)"
     if [[ -f "$runtime/inputs" && "$(<"$runtime/inputs")" == "$key" &&
-          -f "$runtime/lib/libQt6Core.so.6" && -f "$runtime/plugins/platforms/libqxcb.so" ]]; then
+          -f "$runtime/lib/libQt6Core.so.6" && -f "$runtime/plugins/platforms/libqxcb.so" &&
+          -f "$runtime/plugins/platforms/libqwayland-generic.so" ]]; then
         return
     fi
     rm -rf -- "$runtime"
     install -d "$runtime"
-    podman run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
+    podman run --rm --pull=never \
         --userns=keep-id --user "$(id -u):$(id -g)" -v "$runtime:/qt:rw,z" "$image" bash -ec '
         set -euo pipefail
-        install -d /qt/lib /qt/plugins/platforms /qt/plugins/xcbglintegrations
+        # Keep the Wayland plugin and Qt base on the same ABI as the applications.
+        qtbase=$(dpkg-query -W -f="\${Version}" libqt6core6t64)
+        if ! dpkg-query -W -f="\${Status}" qt6-wayland 2>/dev/null | grep -q "install ok installed"; then
+            sudo -n apt-get update -qq
+            sudo -n apt-get install -y --no-install-recommends qt6-wayland "libqt6core6t64=$qtbase"
+        fi
+        test "$(dpkg-query -W -f="\${Version}" libqt6core6t64)" = "$qtbase"
+        install -d /qt/lib
         libs=(libQt6Core.so.6 libQt6DBus.so.6 libQt6Gui.so.6 libQt6Widgets.so.6 libQt6XcbQpa.so.6
+            libQt6WaylandClient.so.6 libQt6WaylandEglClientHwIntegration.so.6 libQt6OpenGL.so.6
             libICE.so.6 libSM.so.6 libatomic.so.1 libb2.so.1 libbrotlicommon.so.1 libbrotlidec.so.1
             libdouble-conversion.so.3 libgomp.so.1 libgraphite2.so.3 libicudata.so.76 libicui18n.so.76
             libicuuc.so.76 libmd4c.so.0 libpcre2-16.so.0 libxcb-cursor.so.0 libxcb-icccm.so.4
             libxcb-image.so.0 libxcb-keysyms.so.1 libxcb-render-util.so.0 libxcb-util.so.1)
-        plugins=(platforms/libqxcb.so platforms/libqoffscreen.so xcbglintegrations/libqxcb-glx-integration.so)
+        plugins=(platforms/libqxcb.so platforms/libqoffscreen.so xcbglintegrations/libqxcb-glx-integration.so
+            platforms/libqwayland-generic.so platforms/libqwayland-egl.so
+            wayland-shell-integration/libxdg-shell.so
+            wayland-graphics-integration-client/libqt-plugin-wayland-egl.so)
         install -d /qt/licenses
         for lib in "${libs[@]}"; do
             cp -L "/usr/lib/x86_64-linux-gnu/$lib" /qt/lib/
         done
         for plugin in "${plugins[@]}"; do
-            cp -L "/usr/lib/x86_64-linux-gnu/qt6/plugins/$plugin" "/qt/plugins/$plugin"
+            install -D -m755 "/usr/lib/x86_64-linux-gnu/qt6/plugins/$plugin" "/qt/plugins/$plugin"
         done
         {
             for lib in "${libs[@]}"; do
@@ -143,12 +212,44 @@ stage_qt_runtime() {
 }
 
 profile="${1:-standard}"
+requested_edition="${2:-}"
+edition=cosmic
+wayland="$project/config/wayland"
 case "$profile" in
-    standard) name=silen-linux-x86_64.iso ;;
-    nvidia) name=silen-linux-nvidia-x86_64.iso ;;
-    nvidia-legacy) name=silen-linux-nvidia-legacy-x86_64.iso ;;
+    umbriel|niri|hyprland)
+        edition=$profile
+        profile=standard
+        ;;
+    standard|nvidia|nvidia-legacy) ;;
     *) die "unknown live profile $profile" ;;
 esac
+if [[ -n $requested_edition ]]; then
+    case "$requested_edition" in
+        cosmic|umbriel|niri|hyprland) ;;
+        *) die "unknown desktop edition $requested_edition" ;;
+    esac
+    if [[ $edition != cosmic && $edition != "$requested_edition" ]]; then
+        die "conflicting desktop edition $edition and $requested_edition"
+    fi
+    edition=$requested_edition
+fi
+case "$profile:$edition" in
+    standard:cosmic) name=silen-linux-x86_64.iso ;;
+    nvidia:cosmic) name=silen-linux-nvidia-x86_64.iso ;;
+    nvidia-legacy:cosmic) name=silen-linux-nvidia-legacy-x86_64.iso ;;
+    standard:*) name=silen-linux-$edition-x86_64.iso ;;
+    nvidia:*) name=silen-linux-$edition-nvidia-x86_64.iso ;;
+    nvidia-legacy:*) name=silen-linux-$edition-nvidia-legacy-x86_64.iso ;;
+esac
+case "$profile:$edition" in
+    standard:cosmic) iso_dir=silen-iso ;;
+    standard:*) iso_dir=silen-iso-$edition ;;
+    nvidia:cosmic) iso_dir=nvidia-iso ;;
+    nvidia:*) iso_dir=nvidia-iso-$edition ;;
+    nvidia-legacy:cosmic) iso_dir=nvidia-legacy ;;
+    nvidia-legacy:*) iso_dir=nvidia-legacy-$edition ;;
+esac
+iso_out="$out/$iso_dir"
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die "JOBS must be a positive integer"
 [[ "$(realpath -m -- "$root")" == "$root" ]] || die "unsafe root filesystem path"
 [[ -f "$root/usr/lib/systemd/systemd" && -x "$root/usr/bin/bash" ]] ||
@@ -176,28 +277,60 @@ graphics_firmware="$("$project/bootstrap/firmware.sh" graphics filename)"
 for package in "$wifi_firmware" "$graphics_firmware"; do
     [[ -f "$package" ]] || die "firmware package $package is missing"
 done
-for dir in "$work" "$work/sources" "$out/cache" "$out/logs" "$out/packages" "$out/iso"; do
+for dir in "$work" "$work/sources" "$out/cache" "$out/logs" "$out/packages" "$out/iso" "$iso_out"; do
     [[ "$(realpath -m -- "$dir")" == "$dir" ]] || die "unsafe directory $dir"
     mkdir -p -- "$dir"
 done
 exec 9>"$work/lock"
 flock 9
 [[ "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || die "rootless Podman is required"
-desktop="$out/packages/desktop.list"
-if [[ ! -e "$desktop" ]] && compgen -G "$out/packages/cosmic-panel-*.spk" >/dev/null; then
-    desktop="$project/config/desktop.list"
+edition_packages=()
+read_manifest() {
+    local list=$1 archive
+    local -A seen=()
+    [[ -f $list && ! -L $list && $(realpath -m -- "$list") == "$list" ]] ||
+        die "invalid package manifest $list"
+    while IFS= read -r archive || [[ -n $archive ]]; do
+        archive=${archive%%#*}
+        archive=${archive#"${archive%%[![:space:]]*}"}
+        archive=${archive%"${archive##*[![:space:]]}"}
+        [[ -n $archive ]] || continue
+        [[ $archive =~ ^[a-z0-9][a-z0-9+_.-]+-x86_64\.spk$ ]] ||
+            die "invalid package manifest entry $archive in $list"
+        [[ ! -v seen[$archive] ]] || die "duplicate package $archive in $list"
+        seen[$archive]=1
+        # Every edition has its own complete manifest. Reject packages that
+        # belong to another desktop so a stray entry cannot reintroduce
+        # cross-edition inheritance.
+        if [[ $edition == cosmic ]]; then
+            case $archive in
+                quickshell-*|qt6-*|umbriel-*|niri-*|hyprland-*|noctalia-*|yambar-*|mako-*|swaybg-*|fuzzel-*|kitty-*)
+                    die "non-COSMIC package $archive is not allowed in the COSMIC manifest $list"
+                    ;;
+            esac
+        else
+            case $archive in
+                cosmic-*|pop-launcher-*|xdg-desktop-portal-cosmic-*)
+                    die "COSMIC package $archive is not allowed in the $edition manifest $list"
+                    ;;
+            esac
+        fi
+        [[ -f $out/packages/$archive && ! -L $out/packages/$archive ]] ||
+            die "desktop package $archive from $list is missing"
+        edition_packages+=("$out/packages/$archive")
+    done < "$list"
+}
+if [[ $edition == cosmic ]]; then
+    if [[ -e $out/packages/desktop.list ]]; then
+        manifest_file="$out/packages/desktop.list"
+    else
+        manifest_file="$project/config/desktop.list"
+    fi
+else
+    manifest_file="$wayland/$edition.list"
 fi
-[[ -f "$desktop" ]] || die "stage the COSMIC package archives before building $profile"
-desktop_packages=()
-[[ "$(realpath -m -- "$desktop")" == "$desktop" ]] || die "unsafe desktop package list path"
-while IFS= read -r archive || [[ -n "$archive" ]]; do
-    [[ -z "$archive" ]] && continue
-    [[ "$archive" =~ ^[a-z0-9][a-z0-9+_.-]+-x86_64\.spk$ ]] || die "invalid desktop package entry $archive"
-    [[ -f "$out/packages/$archive" && ! -L "$out/packages/$archive" ]] ||
-        die "desktop package $archive is missing"
-    desktop_packages+=("$out/packages/$archive")
-done < "$desktop"
-(("${#desktop_packages[@]}")) || die "desktop package list is empty"
+read_manifest "$manifest_file"
+(("${#edition_packages[@]}")) || die "desktop package manifest $manifest_file is empty"
 read_release_packages() {
     local list="$1" tag digest archive package tmp
     while read -r tag digest archive || [[ -n "$tag$digest$archive" ]]; do
@@ -264,19 +397,19 @@ plan_packages() {
     "$out/work/spk" plan "$out/packages/glibc-$glibc_version-1-x86_64.spk" \
         "$out/packages/"{zlib-1.3.1,libffi-3.8.3,expat-2.11.0}-1-x86_64.spk \
         "${base_packages[@]}" "${live_packages[@]}" "$kernel" "$kernel_headers" "$wifi_firmware" "$graphics_firmware" \
-        "${desktop_packages[@]}" "${default_packages[@]}" "${installer_packages[@]}" \
-        "${flatpak_packages[@]}" "${nvidia_packages[@]}" > "$scratch/assembly-plan"
+        "${default_packages[@]}" "${installer_packages[@]}" \
+        "${flatpak_packages[@]}" "${edition_packages[@]}" "${nvidia_packages[@]}" > "$scratch/assembly-plan"
     mapfile -t plan < "$scratch/assembly-plan"
     base_packages=()
     common=()
-    nvidia_packages=()
+    profile_packages=()
     for package in "${plan[@]:4}"; do
         if [[ -v base_paths[$package] ]]; then
             [[ "$phase" == base ]] || die "base package ${package##*/} needs a package outside the base manifest"
             base_packages+=("$package")
         elif [[ -v profile_paths[$package] ]]; then
             phase=profile
-            nvidia_packages+=("$package")
+            profile_packages+=("$package")
         else
             [[ "$phase" != profile ]] || die "shared package ${package##*/} needs a profile-specific package"
             phase=common
@@ -331,16 +464,21 @@ installer_bin="$out/work/installer-build/silen-installer"
 welcome_bin="$out/work/welcome-build/silen-welcome"
 greeter_dir="$out/work/graphics/cosmic/target/x86_64-unknown-linux-gnu/release"
 greetd_bin="$out/work/greeter-build/greetd"
-for file in "$installer_bin" "$welcome_bin" "$greetd_bin" \
-    "$greeter_dir/cosmic-greeter" "$greeter_dir/cosmic-greeter-daemon"; do
+components=("$installer_bin" "$welcome_bin" "$greetd_bin")
+if [[ $edition == cosmic ]]; then
+    components+=("$greeter_dir/cosmic-greeter" "$greeter_dir/cosmic-greeter-daemon")
+fi
+for file in "${components[@]}"; do
     [[ -x "$file" ]] || die "missing graphical component $file"
 done
 stamp="$work/$name.inputs"
 inputs="$( {
     hash_tree -C "$root"
+    if [[ $edition != cosmic ]]; then hash_tree -C "$wayland"; fi
+    sha256sum "$project/config/os-release"
     sha256sum "$project/config/repository.toml" "$project/config/live-packages" "$project/config/base-packages.list" \
         "$project/config/default-desktop.list" "$project/config/mimeapps.list" "${default_packages[@]}" \
-        "${live_packages[@]}" "${base_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${desktop_packages[@]}" "${nvidia_packages[@]}" \
+        "${live_packages[@]}" "${base_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${nvidia_packages[@]}" "${edition_packages[@]}" "$manifest_file" \
         "$out/work/spk" "$project/iso/build.sh" "$project/iso/kbd-xkb.patch" "$project/iso/qt-runtime-notice.txt" "$project/config/fastfetch/"*
     sha256sum "$project/installer/silen-installer-autostart.desktop"
     sha256sum "$project/installer/install-system" "$project/config/installer-packages.list" "${installer_packages[@]}" \
@@ -356,8 +494,11 @@ inputs="$( {
         "$project/greeter/greetd-greeter.pam" \
         "$project/greeter/cosmic-greeter.sysusers" "$project/greeter/cosmic-greeter.tmpfiles" \
         "$project/greeter/cosmic-greeter-start" "$project/greeter/com.system76.CosmicGreeter.conf" \
-        "$installer_bin" "$welcome_bin" "$greetd_bin" \
-        "$greeter_dir/cosmic-greeter" "$greeter_dir/cosmic-greeter-daemon"
+        "$project/greeter/silen-greeter.service" "$project/greeter/silen-login.pam" \
+        "$project/greeter/silen-greeter.sysusers" "$project/greeter/silen-greeter.tmpfiles" \
+        "$project/config/wayland/graphics-env" "$project/config/wayland/nvidia.sh" \
+        "$project/config/wayland/start-cosmic-session" \
+        "${components[@]}"
     hash_tree -C "$out/work/qt6-runtime"
     hash_tree -C "$project/config/flatpak"
     hash_tree -C "$project/config/cursor"
@@ -368,19 +509,20 @@ inputs="$( {
     hash_tree -C "$work/grub"
     podman image inspect --format '{{.Id}}' "$image"
 } | sha256sum | cut -d' ' -f1)"
-if [[ -f "$stamp" && "$(head -n1 "$stamp")" == "$inputs" && -f "$out/iso/$name" &&
-      -f "$out/iso/$name.sha256" && ! -L "$out/iso/$name" && ! -L "$out/iso/$name.sha256" &&
-      "$(tail -n +2 "$stamp")" == "$(cat "$out/iso/$name.sha256")" &&
-      "$(cat "$out/iso/$name.sha256")" == "$(cd -- "$out/iso"; sha256sum "$name")" ]]; then
-    printf 'Using %s/iso/%s\n' "$out" "$name"
+if [[ -f "$stamp" && "$(head -n1 "$stamp")" == "$inputs" && -f "$iso_out/$name" &&
+      -f "$iso_out/$name.sha256" && ! -L "$iso_out/$name" && ! -L "$iso_out/$name.sha256" &&
+      "$(tail -n +2 "$stamp")" == "$(cat "$iso_out/$name.sha256")" &&
+      "$(cat "$iso_out/$name.sha256")" == "$(cd -- "$iso_out"; sha256sum "$name")" ]]; then
+    printf 'Using %s/%s\n' "$iso_out" "$name"
     exit
 fi
 
+"$project/bootstrap/environment.sh" resources 12
 shopt -s nullglob
 scratch="$(mktemp -d "$work/live-XXXXXXXX")"
 trap 'printf "ISO build files: %s\n" "$scratch"' ERR
 install -d "$scratch/root" "$scratch/cd/boot" "$scratch/cd/efi/boot"
-kernel_args='root=live:LABEL=SILEN_LIVE rd.live.image rd.live.overlay.overlayfs=1 vt.default_utf8=1'
+kernel_args='root=live:LABEL=SILEN_LIVE rd.live.image rd.live.overlay.overlayfs=1 rootflags=xino=on vt.default_utf8=1'
 cp -a -- "$root/." "$scratch/root/"
 for dir in boot root usr/bin usr/share/silen etc/xdg/fastfetch etc/systemd/system/getty.target.wants; do
     [[ "$(realpath -m -- "$scratch/root/$dir")" == "$scratch/root/$dir" ]] ||
@@ -505,12 +647,10 @@ done
 chmod 4755 "$scratch/root/usr/bin/sudo"
 
 install -Dm755 "$out/work/spk" "$scratch/root/usr/bin/spk"
-install -Dm644 "$project/config/fastfetch/config.jsonc" "$scratch/root/etc/xdg/fastfetch/config.jsonc"
-install -Dm644 "$project/config/fastfetch/fastfetch.txt" "$scratch/root/usr/share/silen/fastfetch.txt"
 install -d "$scratch/root/etc/systemd/system/getty.target.wants"
-ln -sfn ../../../usr/lib/systemd/system/multi-user.target "$scratch/root/etc/systemd/system/default.target"
+ln -sfn ../../../usr/lib/systemd/system/graphical.target "$scratch/root/etc/systemd/system/default.target"
 ln -sfn ../../../../usr/lib/systemd/system/getty@.service \
-    "$scratch/root/etc/systemd/system/getty.target.wants/getty@tty1.service"
+    "$scratch/root/etc/systemd/system/getty.target.wants/getty@tty2.service"
 chmod 0700 "$scratch/root/root"
 printf 'silen\n' > "$scratch/hostname"
 printf 'Silen Linux\n\n' > "$scratch/issue"
@@ -519,17 +659,15 @@ printf '127.0.0.1 localhost\n127.0.1.1 silen\n::1 localhost ip6-localhost ip6-lo
 printf '%s\n' 'C /home/silen/.bashrc - silen silen - /etc/skel/.bashrc' \
     >> "$scratch/root/etc/tmpfiles.d/silen-home.conf"
 live_password='$6$silen-live$SffMO8bL4lqWH6Z0KEd9gpFGPhsSDyWID5dWcUhovL0OzlthaPQbevEObjtMPPLS6mpYX2fHitCQsRs4Y9I1v.'
-awk -F: -v OFS=: -v hash="$live_password" '$1 == "silen" {$2 = hash; $3 = ""; $5 = ""} {print}' \
-    "$scratch/root/etc/shadow" > "$scratch/shadow"
+root_password='$6$silen-root$2qgGSb/a/cvEuJrzzL9bIjzqV.t1S8onYHsUGYV6piPqgxDxt1FrHmzkg9Q1YSVNkgWiZo9unB7e0kiZ0KhQu1'
+awk -F: -v OFS=: -v silen="$live_password" -v root="$root_password" '
+    $1 == "silen" {$2 = silen; $3 = ""; $5 = ""}
+    $1 == "root" {$2 = root; $3 = ""; $5 = ""}
+    {print}
+' "$scratch/root/etc/shadow" > "$scratch/shadow"
 install -m600 "$scratch/shadow" "$scratch/root/etc/shadow"
-[[ -f "$scratch/root/usr/bin/sudo" && ! -L "$scratch/root/usr/bin/sudo" ]] ||
-    die "the independent root does not contain sudo"
-printf '%s\n' 'root ALL=(ALL) ALL' 'silen ALL=(ALL) NOPASSWD: ALL' > "$scratch/sudoers"
-install -m440 "$scratch/sudoers" "$scratch/root/etc/sudoers"
-chmod 4755 "$scratch/root/usr/bin/sudo"
-for tool in halt poweroff reboot; do
-    ln -sfn systemctl "$scratch/root/usr/bin/$tool"
-done
+stage_sudo_policy "$scratch/root"
+check_secure_path_dirs "$scratch/root"
 base="$out/cache/live-base.tar"
 base_key="$( {
     hash_tree --exclude=./usr/bin/spk -C "$scratch/root"
@@ -573,7 +711,15 @@ MIGRATE
     chmod 600 "$scratch/base.tar"
     { printf '%s\n' "$base_key"; sha256sum < "$scratch/base.tar"; } > "$scratch/base.sha256"
 fi
+cmp "$project/config/os-release" "$scratch/root/usr/lib/os-release" || die "silen-base-files has stale release metadata"
 install -Dm644 "$project/config/repository.toml" "$scratch/root/etc/spk/repository.toml"
+install -Dm644 "$project/config/fastfetch/config.jsonc" "$scratch/root/etc/xdg/fastfetch/config.jsonc"
+install -Dm644 "$project/config/fastfetch/fastfetch.txt" "$scratch/root/usr/share/fastfetch/silen.txt"
+for unit in silen-package-count.{path,service}; do
+    install -Dm644 "$project/config/fastfetch/$unit" "$scratch/root/usr/lib/systemd/system/$unit"
+    install -d "$scratch/root/etc/systemd/system/multi-user.target.wants"
+    ln -s "/usr/lib/systemd/system/$unit" "$scratch/root/etc/systemd/system/multi-user.target.wants/$unit"
+done
 stage_console_tools
 
 completion_version=2.17.0
@@ -611,17 +757,28 @@ pack_runtime bash-completion "$completion_version" "$scratch/completion" "$scrat
 install -Dm644 "$project/config/bash/bash.bashrc" "$scratch/root/etc/bash.bashrc"
 
 wallpapers="$scratch/wallpapers"
-install -d "$wallpapers/usr/share/backgrounds/silen" "$wallpapers/usr/share/licenses/silen-wallpapers"
-find "$project/wallpapers" -maxdepth 1 -type f ! -name LICENSE ! -name README.md -exec \
-    install -m644 -t "$wallpapers/usr/share/backgrounds/silen" -- '{}' +
-install -m644 "$project/wallpapers/"{LICENSE,README.md} "$wallpapers/usr/share/licenses/silen-wallpapers/"
-cat > "$scratch/silen-wallpapers.toml" <<'META'
+install -d "$wallpapers/usr/share/backgrounds/silen"
+mapfile -d '' wallpaper_images < <(find "$project/wallpapers" -maxdepth 1 -type f \
+    ! -name LICENSE ! -name README.md -print0)
+((${#wallpaper_images[@]})) || die "wallpapers directory has no images"
+install -m644 -t "$wallpapers/usr/share/backgrounds/silen" -- "${wallpaper_images[@]}"
+wallpaper_docs=()
+for doc in LICENSE README.md; do
+    [[ -f $project/wallpapers/$doc ]] && wallpaper_docs+=("$project/wallpapers/$doc")
+done
+wallpaper_license=LicenseRef-Silen
+if ((${#wallpaper_docs[@]})); then
+    install -d "$wallpapers/usr/share/licenses/silen-wallpapers"
+    install -m644 -t "$wallpapers/usr/share/licenses/silen-wallpapers" -- "${wallpaper_docs[@]}"
+    wallpaper_license=CC-BY-4.0
+fi
+cat > "$scratch/silen-wallpapers.toml" <<META
 name = "silen-wallpapers"
 version = "1.0"
 release = 1
 architecture = "x86_64"
 description = "Silen Linux desktop wallpapers"
-license = "CC-BY-4.0"
+license = "$wallpaper_license"
 upstream_url = "https://github.com/SilenLinux/SilenLinux"
 META
 pack_runtime silen-wallpapers 1.0 "$wallpapers" "$scratch/silen-wallpapers.toml"
@@ -668,47 +825,177 @@ install -Dm755 "$project/installer/install-system" "$scratch/root/usr/libexec/si
 install -Dm755 "$installer_bin" "$scratch/root/usr/libexec/silen/silen-installer"
 install -Dm755 "$project/installer/silen-installer-run" "$scratch/root/usr/libexec/silen/silen-installer-run"
 install -Dm644 "$project/installer/silen-installer.desktop" "$scratch/root/usr/share/applications/silen-installer.desktop"
-install -Dm644 "$project/installer/silen-installer-autostart.desktop" "$scratch/root/etc/xdg/autostart/silen-installer.desktop"
+if [[ $edition == cosmic ]]; then
+    install -Dm644 "$project/installer/silen-installer-autostart.desktop" "$scratch/root/etc/xdg/autostart/silen-installer.desktop"
+fi
 install -Dm644 "$project/installer/artwork/silen.svg" "$scratch/root/usr/share/icons/hicolor/scalable/apps/silen.svg"
 install -Dm755 "$welcome_bin" "$scratch/root/usr/libexec/silen/silen-welcome"
 install -Dm755 "$project/welcome/silen-welcome-run" "$scratch/root/usr/libexec/silen/silen-welcome-run"
 install -Dm644 "$project/welcome/org.silenlinux.Welcome.desktop" "$scratch/root/usr/share/applications/org.silenlinux.Welcome.desktop"
-install -Dm644 "$project/welcome/org.silenlinux.Welcome.autostart.desktop" "$scratch/root/etc/xdg/autostart/org.silenlinux.Welcome.desktop"
+if [[ $edition == cosmic ]]; then
+    install -Dm644 "$project/welcome/org.silenlinux.Welcome.autostart.desktop" "$scratch/root/etc/xdg/autostart/org.silenlinux.Welcome.desktop"
+fi
 install -Dm644 "$project/welcome/artwork/org.silenlinux.Welcome.png" "$scratch/root/usr/share/icons/hicolor/96x96/apps/org.silenlinux.Welcome.png"
 install -d "$scratch/root/usr/lib/silen/qt6"
 cp -a "$out/work/qt6-runtime/lib" "$out/work/qt6-runtime/plugins" "$scratch/root/usr/lib/silen/qt6/"
 install -d "$scratch/root/usr/share/licenses/silen-qt6"
 cp -a "$out/work/qt6-runtime/licenses/." "$scratch/root/usr/share/licenses/silen-qt6/"
 install -m644 "$project/iso/qt-runtime-notice.txt" "$scratch/root/usr/share/licenses/silen-qt6/README"
-install -Dm755 "$greetd_bin" "$scratch/root/usr/bin/greetd"
-install -Dm755 "$greeter_dir/cosmic-greeter" "$scratch/root/usr/bin/cosmic-greeter"
-install -Dm755 "$greeter_dir/cosmic-greeter-daemon" "$scratch/root/usr/bin/cosmic-greeter-daemon"
-install -Dm755 "$project/greeter/cosmic-greeter-start" "$scratch/root/usr/bin/cosmic-greeter-start"
-install -Dm644 "$project/greeter/cosmic-greeter.toml" "$scratch/root/etc/greetd/cosmic-greeter.toml"
-install -Dm644 "$project/greeter/cosmic-greeter.pam" "$scratch/root/etc/pam.d/cosmic-greeter"
-install -Dm644 "$project/greeter/greetd-greeter.pam" "$scratch/root/etc/pam.d/greetd-greeter"
-install -Dm644 "$project/greeter/cosmic-greeter.service" "$scratch/root/usr/lib/systemd/system/cosmic-greeter.service"
-install -Dm644 "$project/greeter/cosmic-greeter-daemon.service" "$scratch/root/usr/lib/systemd/system/cosmic-greeter-daemon.service"
-install -Dm644 "$project/greeter/cosmic-greeter.sysusers" "$scratch/root/usr/lib/sysusers.d/cosmic-greeter.conf"
-install -Dm644 "$project/greeter/cosmic-greeter.tmpfiles" "$scratch/root/usr/lib/tmpfiles.d/cosmic-greeter.conf"
-install -Dm644 "$project/greeter/com.system76.CosmicGreeter.conf" "$scratch/root/usr/share/dbus-1/system.d/com.system76.CosmicGreeter.conf"
-ln -sfn /dev/null "$scratch/root/etc/systemd/system/cosmic-greeter.service"
-ln -sfn /dev/null "$scratch/root/etc/systemd/system/cosmic-greeter-daemon.service"
-favorites="$scratch/root/usr/local/share/cosmic/com.system76.CosmicAppList/v1/favorites"
-install -d "${favorites%/*}"
-cp "$scratch/root/usr/share/cosmic/com.system76.CosmicAppList/v1/favorites" "$favorites"
-sed -i '$i\    "silen-installer",' "$favorites"
+if [[ $edition == cosmic ]]; then
+    install -Dm755 "$greetd_bin" "$scratch/root/usr/bin/greetd"
+    install -Dm755 "$greeter_dir/cosmic-greeter" "$scratch/root/usr/bin/cosmic-greeter"
+    install -Dm755 "$greeter_dir/cosmic-greeter-daemon" "$scratch/root/usr/bin/cosmic-greeter-daemon"
+    install -Dm755 "$project/greeter/cosmic-greeter-start" "$scratch/root/usr/bin/cosmic-greeter-start"
+    install -Dm644 "$project/greeter/cosmic-greeter.toml" "$scratch/root/etc/greetd/cosmic-greeter.toml"
+    install -Dm644 "$project/greeter/cosmic-greeter.pam" "$scratch/root/etc/pam.d/cosmic-greeter"
+    install -Dm644 "$project/greeter/greetd-greeter.pam" "$scratch/root/etc/pam.d/greetd-greeter"
+    install -Dm644 "$project/greeter/cosmic-greeter.service" "$scratch/root/usr/lib/systemd/system/cosmic-greeter.service"
+    install -Dm644 "$project/greeter/cosmic-greeter-daemon.service" "$scratch/root/usr/lib/systemd/system/cosmic-greeter-daemon.service"
+    install -Dm644 "$project/greeter/cosmic-greeter.sysusers" "$scratch/root/usr/lib/sysusers.d/cosmic-greeter.conf"
+    install -Dm644 "$project/greeter/cosmic-greeter.tmpfiles" "$scratch/root/usr/lib/tmpfiles.d/cosmic-greeter.conf"
+    install -Dm644 "$project/greeter/com.system76.CosmicGreeter.conf" "$scratch/root/usr/share/dbus-1/system.d/com.system76.CosmicGreeter.conf"
+    favorites="$scratch/root/usr/local/share/cosmic/com.system76.CosmicAppList/v1/favorites"
+    install -d "${favorites%/*}"
+    cp "$scratch/root/usr/share/cosmic/com.system76.CosmicAppList/v1/favorites" "$favorites"
+    sed -i '$i\    "silen-installer",' "$favorites"
+    # The packaged default points at images this tree does not ship.
+    for scheme in com.system76.CosmicBackground com.system76.CosmicBackground.Dark com.system76.CosmicBackground.Light; do
+        override="$scratch/root/usr/local/share/cosmic/$scheme/v1"
+        install -d "$override"
+        cat > "$override/all" <<'BG'
+(
+    output: "all",
+    source: Path("/usr/share/backgrounds/silen/silenlinux.png"),
+    filter_by_theme: false,
+    rotation_frequency: 3600,
+    transition_duration: 500,
+    filter_method: Lanczos,
+    scaling_mode: Zoom,
+    sampling_method: Alphanumeric,
+)
+BG
+    done
+else
+    install -Dm755 "$wayland/start-desktop" "$scratch/root/usr/libexec/silen/start-desktop"
+    install -Dm644 "$wayland/session.sh" "$scratch/root/etc/profile.d/silen-wayland.sh"
+    install -Dm644 "$wayland/portals.conf" "$scratch/root/etc/xdg/xdg-desktop-portal/portals.conf"
+    install -Dm644 "$wayland/fuzzel.ini" "$scratch/root/etc/xdg/fuzzel/fuzzel.ini"
+    install -Dm755 "$wayland/wayland-session" "$scratch/root/usr/libexec/silen/wayland-session"
+    install -Dm755 "$wayland/greeter-session" "$scratch/root/usr/libexec/silen/greeter-session"
+    install -Dm644 "$wayland/greeter/shell.qml" "$scratch/root/etc/xdg/quickshell/silen-greeter/shell.qml"
+    install -Dm755 "$greetd_bin" "$scratch/root/usr/bin/greetd"
+    install -Dm644 "$project/greeter/greetd-greeter.pam" "$scratch/root/etc/pam.d/greetd-greeter"
+    install -Dm644 "$project/greeter/silen-login.pam" "$scratch/root/etc/pam.d/silen-login"
+    install -Dm644 "$project/greeter/silen-greeter.service" "$scratch/root/usr/lib/systemd/system/silen-greeter.service"
+    install -Dm644 "$project/greeter/silen-greeter.sysusers" "$scratch/root/usr/lib/sysusers.d/silen-greeter.conf"
+    install -Dm644 "$project/greeter/silen-greeter.tmpfiles" "$scratch/root/usr/lib/tmpfiles.d/silen-greeter.conf"
+    install -Dm644 "$wayland/silen-desktop.target" "$scratch/root/usr/lib/systemd/user/silen-desktop.target"
+    install -Dm644 "$wayland/at-spi-dbus-bus.service" "$scratch/root/etc/systemd/user/at-spi-dbus-bus.service"
+    install -Dm755 "$wayland/screenshot" "$scratch/root/usr/libexec/silen/screenshot"
+    case $edition in
+        umbriel)
+            desktop=umbriel
+            session_bin=umbriel
+            install -Dm644 "$wayland/noctalia.toml" "$scratch/root/etc/xdg/noctalia/config.toml"
+            install -Dm644 "$wayland/umbriel.toml" "$scratch/root/etc/xdg/umbriel/config.toml"
+            install -Dm644 "$wayland/greeter/umbriel.toml" "$scratch/root/usr/share/silen/greeter/umbriel.toml"
+            install -Dm644 "$wayland/sessions/umbriel.desktop" "$scratch/root/usr/share/silen/sessions/umbriel.desktop"
+            ;;
+        niri)
+            desktop=niri
+            session_bin=niri
+            install -Dm644 "$wayland/niri.kdl" "$scratch/root/usr/share/silen/niri/config.kdl"
+            install -Dm644 "$wayland/yambar.yml" "$scratch/root/etc/xdg/yambar/config.yml"
+            install -Dm644 "$wayland/greeter/niri.kdl" "$scratch/root/usr/share/silen/greeter/niri.kdl"
+            install -Dm644 "$wayland/niri-portals.conf" "$scratch/root/etc/xdg/xdg-desktop-portal/niri-portals.conf"
+            install -Dm644 "$wayland/sessions/niri.desktop" "$scratch/root/usr/share/silen/sessions/niri.desktop"
+            ;;
+        hyprland)
+            desktop=Hyprland
+            session_bin=Hyprland
+            install -Dm644 "$wayland/hyprland.desktop" "$scratch/root/usr/share/silen/sessions/hyprland.desktop"
+            install -Dm755 "$wayland/hyprland-session" "$scratch/root/usr/libexec/silen/hyprland-session"
+            install -Dm644 "$wayland/greeter/hyprland.lua" "$scratch/root/usr/share/silen/greeter/hyprland.lua"
+            install -Dm644 "$wayland/portals.conf" "$scratch/root/etc/xdg/xdg-desktop-portal/hyprland-portals.conf"
+            install -Dm644 "$wayland/portals.conf" "$scratch/root/etc/xdg/xdg-desktop-portal/Hyprland-portals.conf"
+            install -Dm644 "$wayland/yambar.yml" "$scratch/root/etc/xdg/yambar/config.yml"
+            install -Dm644 "$wayland/fresh/hyprland.lua" "$scratch/root/usr/share/silen/hyprland/fresh/hyprland.lua"
+            install -Dm755 "$wayland/apply-hyprland-config" "$scratch/root/usr/libexec/silen/apply-hyprland-config"
+            install -Dm644 "$wayland/upstream.pins" "$scratch/root/usr/share/silen/hyprland/upstream.pins"
+            install -d -m 0755 "$scratch/root/etc/silen"
+            if [[ -f $wayland/end-4/READY ]]; then
+                [[ -d $wayland/end-4/config/hypr && -d $wayland/end-4/config/quickshell/ii &&
+                    -f $wayland/end-4/config/quickshell/ii/modules/common/widgets/shapes/material-shapes.js ]] ||
+                    die "end-4 payload is incomplete"
+                if find "$wayland/end-4" -type l | grep -q .; then
+                    die "end-4 payload contains symlinks"
+                fi
+                install -d "$scratch/root/usr/share/silen/hyprland/end-4"
+                cp -a "$wayland/end-4/." "$scratch/root/usr/share/silen/hyprland/end-4/"
+                cat >> "$scratch/root/etc/tmpfiles.d/silen-home.conf" <<'HOMEFILES'
+C /home/silen/.config - silen silen - /usr/share/silen/hyprland/end-4/config
+C /home/silen/.local - silen silen - /usr/share/silen/hyprland/end-4/local
+d /home/silen/.local/state/quickshell/user/generated 0755 silen silen -
+Z /home/silen/.local - silen silen -
+Z /home/silen/.config - silen silen -
+HOMEFILES
+                printf '%s\n' end4 > "$scratch/root/etc/silen/desktop-config"
+            else
+                printf '%s\n' fresh > "$scratch/root/etc/silen/desktop-config"
+            fi
+            chmod 0644 "$scratch/root/etc/silen/desktop-config"
+            ;;
+        *) die "unknown Wayland edition $edition" ;;
+    esac
+    printf '%s\n' "$desktop" > "$scratch/root/usr/share/silen/desktop"
+fi
+install -Dm755 "$wayland/graphics-env" "$scratch/root/usr/libexec/silen/graphics-env"
+install -Dm644 "$wayland/nvidia.sh" "$scratch/root/etc/profile.d/silen-nvidia.sh"
+if [[ $edition == cosmic ]]; then
+    install -Dm755 "$wayland/start-cosmic-session" "$scratch/root/usr/libexec/silen/start-cosmic-session"
+fi
 install -Dm644 "$project/config/mimeapps.list" "$scratch/root/etc/xdg/mimeapps.list"
-printf '%s\n' "$profile" > "$scratch/root/usr/share/silen/live-profile"
-for package in "${nvidia_packages[@]}"; do
+if [[ $edition == cosmic ]]; then
+    printf '%s\n' "$profile" > "$scratch/root/usr/share/silen/live-profile"
+else
+    printf '%s\n' "$edition" > "$scratch/root/usr/share/silen/live-profile"
+fi
+printf '%s\n' "$profile" > "$scratch/root/usr/share/silen/graphics-profile"
+for package in "${profile_packages[@]}"; do
     "$out/work/spk" --root "$scratch/root" get "$package"
 done
-if (("${#desktop_packages[@]}")); then
-    for program in start-cosmic cosmic-session cosmic-comp cosmic-settings-daemon cosmic-panel \
+case $edition in
+    hyprland)
+        install -Dm644 "$wayland/hyprland.desktop" "$scratch/root/usr/share/wayland-sessions/hyprland.desktop"
+        ;;
+    niri|umbriel)
+        install -Dm644 "$wayland/sessions/$edition.desktop" \
+            "$scratch/root/usr/share/wayland-sessions/$edition.desktop"
+        ;;
+esac
+if (("${#edition_packages[@]}")); then
+    if [[ $edition == cosmic ]]; then
+        programs=(start-cosmic cosmic-session cosmic-comp cosmic-settings-daemon cosmic-panel \
         cosmic-notifications cosmic-bg cosmic-launcher pop-launcher cosmic-term cosmic-applet-network \
         cosmic-app-list cosmic-applets cosmic-app-library cosmic-workspaces cosmic-osd \
-        cosmic-files cosmic-files-applet cosmic-settings cosmic-randr update-desktop-database cosmic-edit Xwayland \
-        pipewire wireplumber wpctl pactl pw-play pw-record aplay arecord alsaucm getfacl; do
+        cosmic-files cosmic-files-applet cosmic-settings cosmic-randr update-desktop-database cosmic-edit)
+    else
+        programs=(kitty fuzzel wl-copy wl-paste quickshell qs)
+        case $edition in
+            umbriel)
+                programs+=(umbriel start-umbriel noctalia brightnessctl)
+                ;;
+            niri)
+                programs+=(niri xwayland-satellite yambar swaybg mako)
+                ;;
+            hyprland)
+                programs+=(flock yambar Hyprland start-hyprland hyprctl brightnessctl swaybg mako
+                    matugen jq bc identify convert magick grim slurp cliphist playerctl
+                    hypridle hyprlock hyprpicker hyprsunset fzf swappy hyprshot fish)
+                ;;
+        esac
+    fi
+    for program in "${programs[@]}" Xwayland firefox flatpak spk pipewire wireplumber wpctl pactl pw-play pw-record aplay arecord alsaucm getfacl; do
         [[ -x "$scratch/root/usr/bin/$program" ]] || die "desktop packages are missing $program"
     done
     for file in usr/lib/udev/rules.d/70-uaccess.rules usr/lib/udev/rules.d/73-seat-late.rules \
@@ -721,23 +1008,25 @@ if (("${#desktop_packages[@]}")); then
     done
     grep -q 'RUN{builtin}+="uaccess"' "$scratch/root/usr/lib/udev/rules.d/73-seat-late.rules" ||
         die "systemd-udev needs active-seat ACL support"
-    for id in $(grep -hoE 'com\.system76\.[A-Za-z0-9]+' "$scratch/root"/usr/share/cosmic/com.system76.CosmicPanel.{Panel,Dock}/v1/plugins_* | sort -u); do
-        entry="$scratch/root/usr/share/applications/$id.desktop"
-        [[ -s "$entry" ]] || die "missing COSMIC panel entry $id"
-        program="$(awk -F'[= ]' '/^Exec=/ {print $2; exit}' "$entry")"
-        [[ -n "$program" && -x "$scratch/root/usr/bin/$program" ]] || die "missing applet $program"
-    done
-    # COSMIC looks up the whole defaults directory through XDG_DATA_DIRS.
-    panel=cosmic/com.system76.CosmicPanel.Panel
-    defaults="$scratch/root/usr/local/share/$panel"
-    install -d "$defaults"
-    cp -a "$scratch/root/usr/share/$panel/v1" "$defaults/"
-    wings="$defaults/v1/plugins_wings"
-    if [[ ! -x "$scratch/root/usr/libexec/bluetooth/bluetoothd" && ! -x "$scratch/root/usr/lib/bluetooth/bluetoothd" ]]; then
-        sed -i 's/"com.system76.CosmicAppletBluetooth", *//g' "$wings"
-    fi
-    if [[ ! -x "$scratch/root/usr/libexec/upowerd" ]]; then
-        sed -i 's/"com.system76.CosmicAppletBattery", *//g' "$wings"
+    if [[ $edition == cosmic ]]; then
+        for id in $(grep -hoE 'com\.system76\.[A-Za-z0-9]+' "$scratch/root"/usr/share/cosmic/com.system76.CosmicPanel.{Panel,Dock}/v1/plugins_* | sort -u); do
+            entry="$scratch/root/usr/share/applications/$id.desktop"
+            [[ -s "$entry" ]] || die "missing COSMIC panel entry $id"
+            program="$(awk -F'[= ]' '/^Exec=/ {print $2; exit}' "$entry")"
+            [[ -n "$program" && -x "$scratch/root/usr/bin/$program" ]] || die "missing applet $program"
+        done
+        # COSMIC looks up the whole defaults directory through XDG_DATA_DIRS.
+        panel=cosmic/com.system76.CosmicPanel.Panel
+        defaults="$scratch/root/usr/local/share/$panel"
+        install -d "$defaults"
+        cp -a "$scratch/root/usr/share/$panel/v1" "$defaults/"
+        wings="$defaults/v1/plugins_wings"
+        if [[ ! -x "$scratch/root/usr/libexec/bluetooth/bluetoothd" && ! -x "$scratch/root/usr/lib/bluetooth/bluetoothd" ]]; then
+            sed -i 's/"com.system76.CosmicAppletBluetooth", *//g' "$wings"
+        fi
+        if [[ ! -x "$scratch/root/usr/libexec/upowerd" ]]; then
+            sed -i 's/"com.system76.CosmicAppletBattery", *//g' "$wings"
+        fi
     fi
     XDG_DATA_DIRS="$scratch/root/usr/share" update-mime-database "$scratch/root/usr/share/mime"
     update-desktop-database "$scratch/root/usr/share/applications"
@@ -763,43 +1052,74 @@ if (("${#desktop_packages[@]}")); then
         > "$scratch/root/usr/lib/udev/rules.d/61-silen-render.rules"
     printf 'g silen-admin -\nm silen silen-admin\n' \
         > "$scratch/root/etc/sysusers.d/silen-live.conf"
-    install -d "$scratch/root/etc/profile.d" "$scratch/root/etc/systemd/system/getty@tty1.service.d" \
-        "$scratch/root/usr/libexec"
-    cat > "$scratch/root/etc/systemd/system/getty@tty1.service.d/live-autologin.conf" <<'GETTY'
-[Service]
-ExecStart=
-ExecStart=-/usr/libexec/silen-live-getty ${TERM}
-GETTY
-    cat > "$scratch/root/usr/libexec/silen-live-getty" <<'GETTY_SCRIPT'
-#!/usr/bin/bash
-if [[ ! -e /run/silen-live-tty1 ]] && mkdir -m 0700 /run/silen-live-tty1; then
-    exec /usr/sbin/agetty --autologin silen --noreset --noclear - "$@"
-fi
-exec /usr/sbin/agetty --noreset --noclear - "$@"
-GETTY_SCRIPT
-    chmod 755 "$scratch/root/usr/libexec/silen-live-getty"
-    cat > "$scratch/root/etc/profile.d/silen-cosmic.sh" <<'SESSION'
-if [[ $- == *i* && $USER == silen && -z ${WAYLAND_DISPLAY:-} && $(tty) == /dev/tty1 ]]; then
-    for attempt in {1..15}; do
-        [[ -S $XDG_RUNTIME_DIR/bus && -n $(compgen -G '/dev/dri/card[0-9]*') ]] && break
-        sleep 1
-    done
-    unset attempt
-    if [[ ${XDG_SEAT:-} == seat0 && ${XDG_VTNR:-} == 1 && -S $XDG_RUNTIME_DIR/bus ]] &&
-        compgen -G '/dev/dri/card[0-9]*' >/dev/null &&
-        [[ $(loginctl show-session "$XDG_SESSION_ID" -p Active --value) == yes ]] &&
-        busctl --user list --no-pager >/dev/null; then
-        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-        export LANG="${LANG:-C.UTF-8}"
-        if XDG_SESSION_TYPE=wayland /usr/bin/start-cosmic --in-login-shell >>"$XDG_RUNTIME_DIR/cosmic.log" 2>&1; then
-            exit
-        fi
-        printf 'COSMIC stopped. See %s/cosmic.log and journalctl -b -t cosmic-comp.\n' "$XDG_RUNTIME_DIR" >&2
+    # tty1 belongs to the greeter. tty2 remains a rescue console.
+    install -d "$scratch/root/etc/systemd/system/getty.target.wants" \
+        "$scratch/root/etc/systemd/system/multi-user.target.wants"
+    ln -sfn /dev/null "$scratch/root/etc/systemd/system/getty@tty1.service"
+    rm -f "$scratch/root/etc/systemd/system/getty.target.wants/getty@tty1.service"
+    ln -sfn ../../../../usr/lib/systemd/system/getty@.service \
+        "$scratch/root/etc/systemd/system/getty.target.wants/getty@tty2.service"
+    install -d "$scratch/root/etc/skel/Pictures/Wallpapers"
+    ln -sfn /usr/share/backgrounds/silen/silenlinux.png \
+        "$scratch/root/etc/skel/Pictures/Wallpapers/silenlinux.png"
+    if [[ $edition == cosmic ]]; then
+        install -Dm644 "$scratch/root/etc/greetd/cosmic-greeter.toml" \
+            "$scratch/root/usr/share/silen/cosmic-greeter-installed.toml"
+        cat > "$scratch/root/etc/greetd/cosmic-greeter.toml" <<'TOML'
+[terminal]
+vt = 1
+
+[general]
+service = "cosmic-greeter"
+
+[initial_session]
+command = "/usr/libexec/silen/start-cosmic-session"
+user = "silen"
+service = "cosmic-greeter"
+
+[default_session]
+command = "cosmic-greeter-start"
+user = "cosmic-greeter"
+service = "greetd-greeter"
+TOML
+        ln -sfn ../../../../usr/lib/systemd/system/cosmic-greeter.service \
+            "$scratch/root/etc/systemd/system/multi-user.target.wants/cosmic-greeter.service"
+        ln -sfn ../../../../usr/lib/systemd/system/cosmic-greeter-daemon.service \
+            "$scratch/root/etc/systemd/system/multi-user.target.wants/cosmic-greeter-daemon.service"
     else
-        printf 'COSMIC needs an active seat, a DRM device and a user bus. Check loginctl session-status.\n' >&2
+        cat > "$scratch/root/usr/share/silen/silen-greeter-installed.toml" <<'TOML'
+[terminal]
+vt = 1
+
+[general]
+service = "silen-login"
+
+[default_session]
+command = "/usr/libexec/silen/greeter-session"
+user = "greeter"
+service = "greetd-greeter"
+TOML
+        install -d "$scratch/root/etc/greetd"
+        cat > "$scratch/root/etc/greetd/silen-greeter.toml" <<'TOML'
+[terminal]
+vt = 1
+
+[general]
+service = "silen-login"
+
+[initial_session]
+command = "/usr/libexec/silen/wayland-session"
+user = "silen"
+service = "silen-login"
+
+[default_session]
+command = "/usr/libexec/silen/greeter-session"
+user = "greeter"
+service = "greetd-greeter"
+TOML
+        ln -sfn ../../../../usr/lib/systemd/system/silen-greeter.service \
+            "$scratch/root/etc/systemd/system/multi-user.target.wants/silen-greeter.service"
     fi
-fi
-SESSION
 fi
 images=("$scratch/root/boot"/vmlinuz-*)
 (("${#images[@]}" == 1)) || die "expected one installed kernel image"
@@ -855,7 +1175,7 @@ DEVICES
 [Unit]
 Description=Prepare NVIDIA device nodes
 After=systemd-modules-load.service systemd-udev-trigger.service systemd-sysusers.service
-Before=getty@tty1.service
+Before=getty@tty1.service cosmic-greeter.service silen-greeter.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
@@ -871,12 +1191,33 @@ UNIT
         --install "$nvidia_initramfs_files")
     kernel_args+=' rd.driver.blacklist=nouveau modprobe.blacklist=nouveau'
 fi
+stage_sudo_policy "$scratch/root"
+check_secure_path_dirs "$scratch/root"
+# The image check drops capabilities, which blocks sudo's setuid. This
+# separate command keeps setuid so secure_path is tested as the live user.
+podman run --rm --pull=never --network none --user 1000:1000 \
+    --rootfs "$scratch/root:O" \
+    /usr/bin/bash -c 'set -euo pipefail
+        env PATH=/nowhere /usr/bin/sudo -n spk --version >/dev/null
+        env PATH=/nowhere /usr/bin/sudo -n -l >/dev/null
+        env PATH=/nowhere /usr/bin/sudo -n -l spk >/dev/null'
 podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
     -v "$scratch/root/usr/lib/modules:/usr/lib/modules:rw,z" --rootfs "$scratch/root:O" \
-    /usr/bin/bash -s -- "$release" "$profile" "${#desktop_packages[@]}" <<'CHECK'
+    /usr/bin/bash -s -- "$release" "$profile" "$edition" <<'CHECK'
 set -euo pipefail
 release="$1"
 test -s /usr/lib/locale/C.utf8/LC_CTYPE
+test -x /usr/bin/vi
+vi --version >/dev/null
+visudo -c
+test "$(grep -c '^Defaults secure_path=' /etc/sudoers)" = 1
+if grep -Rqs '^Defaults secure_path=' /etc/sudoers.d; then exit 1; fi
+grep -qxF 'silen ALL=(ALL) NOPASSWD: ALL' /etc/sudoers.d/10-silen-live
+for dir in /usr/local/sbin /usr/local/bin /usr/bin; do
+    test -d "$dir" && test ! -L "$dir"
+    test "$(stat -c %a "$dir")" = 755
+    test "$(stat -c %u "$dir")" = 0
+done
 test "$(LC_ALL=C.UTF-8 locale charmap)" = UTF-8
 test -s /usr/share/terminfo/l/linux
 test -s /usr/share/terminfo/x/xterm-256color
@@ -887,12 +1228,191 @@ for fw in rtw88/rtw8822c{,_wow}_fw.bin mt7662.bin mediatek/mt7927/WIFI_RAM_CODE_
         ath9k_htc/htc_9271-1.4.0.fw regulatory.db{,.p7s}; do
     test -s "/usr/lib/firmware/$fw" || { printf 'Missing firmware %s\n' "$fw" >&2; exit 1; }
 done
-(( $3 )) || exit 0
-libraries=(/usr/bin/{cosmic-comp,cosmic-applet-network,cosmic-term,Xwayland,pop-launcher}
-    /usr/bin/{cosmic-settings,cosmic-randr,update-desktop-database,cosmic-edit,cosmic-files,cosmic-osd,cosmic-workspaces,cosmic-app-library}
-    /usr/libexec/{xdg-desktop-portal,xdg-desktop-portal-cosmic,gvfsd,gvfsd-trash}
+libraries=(/usr/bin/Xwayland /usr/libexec/{xdg-desktop-portal,gvfsd,gvfsd-trash}
     /usr/lib/lib{EGL,EGL_mesa,gbm,GLX,vulkan}.so.* /usr/lib/gbm/dri_gbm.so
     /usr/lib/dri/{iris,radeonsi,nouveau,virtio_gpu}_dri.so /usr/lib/libvulkan_{intel,radeon}.so)
+test -x /usr/libexec/silen/graphics-env
+for tool in halt poweroff reboot shutdown; do
+    test -L "/usr/bin/$tool"
+    test "$(realpath "/usr/bin/$tool")" = /usr/bin/systemctl
+done
+test -x /usr/bin/systemctl
+test -x /usr/bin/loginctl
+/usr/bin/spk --version
+for file in /usr/libexec/silen/silen-{installer,welcome} /usr/lib/silen/qt6/plugins/platforms/libqwayland* \
+        /usr/lib/silen/qt6/plugins/wayland-{shell-integration,graphics-integration-client}/*.so; do
+    linked=$(LD_LIBRARY_PATH=/usr/lib/silen/qt6/lib /usr/lib/ld-linux-x86-64.so.2 --list "$file")
+    if grep 'libQt6' <<<"$linked" | grep -qv '=> /usr/lib/silen/qt6/lib/'; then
+        printf 'Qt library escaped the private runtime: %s\n' "$file" >&2
+        exit 1
+    fi
+done
+test "$(readlink /bin)" = usr/bin
+test "$(readlink /sbin)" = usr/bin
+test "$(readlink /etc/systemd/system/getty@tty1.service)" = /dev/null
+test -L /etc/systemd/system/getty.target.wants/getty@tty2.service
+if [[ $3 == cosmic ]]; then
+    libraries+=(/usr/bin/{cosmic-comp,cosmic-applet-network,cosmic-term,pop-launcher}
+        /usr/bin/{cosmic-settings,cosmic-randr,update-desktop-database,cosmic-edit,cosmic-files,cosmic-osd,cosmic-workspaces,cosmic-app-library}
+        /usr/libexec/xdg-desktop-portal-cosmic)
+    test -s /usr/share/icons/Cosmic/index.theme
+    test -s /usr/share/applications/com.system76.CosmicFiles.desktop
+    test -x /usr/libexec/silen/start-cosmic-session
+    grep -q 'start-cosmic-session' /etc/greetd/cosmic-greeter.toml
+    grep -q initial_session /etc/greetd/cosmic-greeter.toml
+    test -s /usr/share/silen/cosmic-greeter-installed.toml
+    if grep -q initial_session /usr/share/silen/cosmic-greeter-installed.toml; then exit 1; fi
+    test ! -e /etc/profile.d/silen-cosmic.sh
+    test -L /etc/systemd/system/multi-user.target.wants/cosmic-greeter.service
+    test -L /etc/systemd/system/multi-user.target.wants/cosmic-greeter-daemon.service
+    test ! -e /etc/xdg/umbriel/config.toml
+    test ! -e /usr/bin/umbriel
+    test ! -e /usr/bin/niri
+    test ! -e /usr/bin/start-hyprland
+    test ! -e /usr/bin/noctalia
+    test ! -e /usr/bin/quickshell
+    test ! -e /etc/xdg/quickshell/noctalia-shell
+    test ! -e /usr/share/silen/niri
+    test ! -e /usr/share/silen/greeter/umbriel.toml
+    test ! -e /usr/share/silen/greeter/niri.kdl
+    test ! -e /usr/share/silen/greeter/hyprland.lua
+    test ! -e /usr/share/wayland-sessions/umbriel.desktop
+    test ! -e /usr/share/wayland-sessions/niri.desktop
+    test ! -e /usr/share/wayland-sessions/hyprland.desktop
+    test ! -e /usr/bin/yambar
+    test ! -e /usr/bin/kitty
+    test ! -e /usr/bin/fuzzel
+else
+    desktop=$(</usr/share/silen/desktop)
+    session_bin=$desktop
+    libraries+=(/usr/bin/{kitty,fuzzel,wl-copy,wl-paste,grim,slurp,qs}
+        /usr/libexec/{xdg-desktop-portal-gtk,xdg-desktop-portal-wlr,at-spi-bus-launcher,polkit-mate-authentication-agent-1}
+        "/usr/bin/$session_bin")
+    test -x /usr/bin/quickshell
+    test -d /usr/lib/qt6/qml/Quickshell/Services/Pipewire
+    test -d /usr/lib/qt6/qml/Quickshell/Services/Pam
+    test "$(</usr/share/silen/live-profile)" = "$3"
+    test "$(</usr/share/silen/graphics-profile)" = "$2"
+    /usr/bin/kitty --version
+    test -x /usr/libexec/silen/wayland-session
+    test -x /usr/libexec/silen/greeter-session
+    test -s /etc/xdg/quickshell/silen-greeter/shell.qml
+    grep -q 'wayland-session' /etc/greetd/silen-greeter.toml
+    grep -q initial_session /etc/greetd/silen-greeter.toml
+    test -s /usr/share/silen/silen-greeter-installed.toml
+    if grep -q initial_session /usr/share/silen/silen-greeter-installed.toml; then exit 1; fi
+    test -L /etc/systemd/system/multi-user.target.wants/silen-greeter.service
+    test ! -e /etc/niri/config.kdl
+    # Non-COSMIC editions must not ship COSMIC desktop files or the COSMIC
+    # icon theme. Shared libinput quirks that mention System76 stay.
+    test ! -e /usr/bin/cosmic-files
+    test ! -e /usr/bin/cosmic-files-applet
+    test ! -e /usr/bin/cosmic-files-thumbnailer
+    test ! -e /usr/share/applications/com.system76.CosmicFiles.desktop
+    test ! -e /usr/share/icons/Cosmic
+    test ! -e /usr/share/icons/hicolor/128x128/apps/com.system76.CosmicFiles.svg
+    test ! -e /usr/share/licenses/cosmic-files
+    test ! -e /usr/share/licenses/cosmic-icons
+    test ! -e /usr/share/cosmic
+    test ! -e /usr/libexec/xdg-desktop-portal-cosmic
+    test ! -e /usr/bin/pop-launcher
+    # No file name from any COSMIC package may remain. The shared libinput
+    # System76 quirks file is the only expected system76 path.
+    unexpected=$(find /usr /etc /opt \( -iname '*cosmic*' -o -iname '*system76*' \) 2>/dev/null |
+        grep -v '^/usr/share/libinput/50-system-system76.quirks$' || true)
+    if [[ -n $unexpected ]]; then
+        printf 'Unexpected COSMIC/System76 files in non-COSMIC image:\n%s\n' "$unexpected" >&2
+        exit 1
+    fi
+    test -s /usr/share/libinput/50-system-system76.quirks
+    case $3 in
+        umbriel)
+            test "$desktop" = umbriel
+            libraries+=(/usr/bin/{umbriel,start-umbriel,noctalia,brightnessctl})
+            test -x /usr/bin/umbriel
+            test -x /usr/bin/start-umbriel
+            test -x /usr/bin/noctalia
+            test -s /etc/xdg/umbriel/config.toml
+            umbriel config validate -c /etc/xdg/umbriel/config.toml
+            umbriel config validate -c /usr/share/silen/greeter/umbriel.toml
+            grep -q 'exec /usr/bin/start-umbriel' /usr/libexec/silen/wayland-session
+            grep -q 'Exec=/usr/libexec/silen/wayland-session' /usr/share/wayland-sessions/umbriel.desktop
+            grep -q 'autostart = \["/usr/libexec/silen/start-desktop", "/usr/bin/noctalia"\]' /etc/xdg/umbriel/config.toml
+            grep -q 'spawn /usr/bin/noctalia msg panel-toggle launcher' /etc/xdg/umbriel/config.toml
+            grep -q 'spawn /usr/bin/noctalia msg panel-toggle session' /etc/xdg/umbriel/config.toml
+            grep -q 'spawn wpctl set-volume' /etc/xdg/umbriel/config.toml
+            grep -q 'spawn brightnessctl' /etc/xdg/umbriel/config.toml
+            test ! -e /usr/share/silen/niri/config.kdl
+            test ! -e /etc/xdg/yambar/config.yml
+            test ! -e /usr/share/silen/greeter/niri.kdl
+            test ! -e /etc/xdg/xdg-desktop-portal/niri-portals.conf
+            test ! -e /usr/libexec/silen/hyprland-session
+            test ! -e /usr/share/hypr/hyprland.lua
+            test -s /etc/xdg/noctalia/config.toml
+            test -s /usr/share/noctalia/assets/translations/en.json
+            test -x /usr/libexec/noctalia/noctalia-pam-helper
+            test ! -e /etc/xdg/quickshell/noctalia-shell
+            grep -q '/usr/share/backgrounds/silen/silenlinux.png' /etc/xdg/noctalia/config.toml
+            ;;
+        niri)
+            test "$desktop" = niri
+            libraries+=(/usr/bin/{niri,xwayland-satellite,yambar,mako,swaybg})
+            test -x /usr/bin/niri
+            test -x /usr/bin/xwayland-satellite
+            niri validate -c /usr/share/silen/niri/config.kdl
+            niri validate -c /usr/share/silen/greeter/niri.kdl
+            yambar -C -c /etc/xdg/yambar/config.yml
+            grep -q 'Exec=/usr/libexec/silen/wayland-session' /usr/share/wayland-sessions/niri.desktop
+            test ! -e /etc/xdg/umbriel/config.toml
+            test ! -e /usr/share/silen/greeter/umbriel.toml
+            test ! -e /usr/share/silen/umbriel/config.kdl
+            test ! -e /usr/libexec/silen/hyprland-session
+            test ! -e /usr/share/hypr/hyprland.lua
+            ;;
+        hyprland)
+            test "$desktop" = Hyprland
+            fuzzel --check-config --config=/etc/xdg/fuzzel/fuzzel.ini
+            libraries+=(/usr/bin/{start-hyprland,hyprctl,brightnessctl,swaybg,mako})
+            test ! -e /etc/xdg/hypr/hyprland.lua
+            test -s /usr/share/hypr/hyprland.lua
+            grep -q 'local terminal    = "kitty"' /usr/share/hypr/hyprland.lua
+            grep -q 'Exec=/usr/libexec/silen/hyprland-session' /usr/share/wayland-sessions/hyprland.desktop
+            test -x /usr/libexec/silen/hyprland-session
+            test -x /usr/libexec/silen/apply-hyprland-config
+            test -s /usr/share/silen/hyprland/fresh/hyprland.lua
+            grep -q 'local menu = "fuzzel"' /usr/share/silen/hyprland/fresh/hyprland.lua
+            grep -q 'local terminal = "kitty"' /usr/share/silen/hyprland/fresh/hyprland.lua
+            grep -qx fresh /etc/silen/desktop-config || grep -qx end4 /etc/silen/desktop-config
+            if [[ $(tr -d '[:space:]' < /etc/silen/desktop-config) == end4 ]]; then
+                test -f /usr/share/silen/hyprland/end-4/READY
+                test -d /usr/share/silen/hyprland/end-4/config/quickshell/ii
+                test -s /usr/share/silen/hyprland/end-4/config/quickshell/ii/shell.qml
+                test -s /usr/share/silen/hyprland/end-4/config/quickshell/ii/modules/common/widgets/shapes/material-shapes.js
+                test -s /usr/share/silen/hyprland/end-4/config/quickshell/ii/assets/images/default_wallpaper.png
+                test -x /usr/share/silen/hyprland/end-4/config/quickshell/ii/scripts/colors/switchwall.sh
+                test -s /usr/share/silen/hyprland/end-4/config/hypr/hyprland/keybinds.lua
+                test -s /usr/share/silen/hyprland/end-4/local/share/icons/illogical-impulse.svg
+                grep -q 'ILLOGICAL_IMPULSE_VIRTUAL_ENV", "/usr/lib/silen/end4-venv"' /usr/share/silen/hyprland/end-4/config/hypr/hyprland/env.lua
+                test -s /usr/share/silen/hyprland/end-4/config/illogical-impulse/config.json
+                grep -q 'hyprland-session --ready end4' /usr/share/silen/hyprland/end-4/config/hypr/hyprland/execs.lua
+                test -x /usr/lib/silen/end4-venv/bin/python3
+                test -s /usr/lib/qt6/qml/org/kde/kirigami/org.kde.kirigami.qmltypes || test -d /usr/lib/qt6/qml/org/kde/kirigami
+                test -d /usr/lib/qt6/qml/Quickshell/Services/Polkit
+                test -d /usr/lib/qt6/qml/Quickshell/Services/Pipewire
+                grep -q '_Screencopy' /usr/lib/qt6/qml/Quickshell/Wayland/qmldir
+                grep -q 'ScreencopyView' /usr/lib/qt6/qml/Quickshell/Wayland/_Screencopy/quickshell-wayland-screencopy.qmltypes
+            else
+                test ! -d /usr/share/silen/hyprland/end-4/config/quickshell/ii
+            fi
+            test ! -e /etc/xdg/umbriel/config.toml
+            test ! -e /usr/share/silen/greeter/umbriel.toml
+            test ! -e /usr/share/silen/umbriel/config.kdl
+            test ! -e /usr/share/silen/niri/config.kdl
+            yambar -C -c /etc/xdg/yambar/config.yml
+            test ! -e /etc/xdg/xdg-desktop-portal/niri-portals.conf
+            ;;
+    esac
+fi
 if [[ "$2" == standard ]]; then
     test ! -e /usr/share/glvnd/egl_vendor.d/10_nvidia.json
     test ! -e /usr/lib/modprobe.d/silen-nvidia.conf
@@ -919,13 +1439,18 @@ else
     libraries+=(/usr/lib/lib*vidia*.so.* /usr/lib/gbm/nvidia-drm_gbm.so /usr/bin/nvidia-{modprobe,smi})
 fi
 for file in "${libraries[@]}"; do
-    /usr/lib/ld-linux-x86-64.so.2 --list "$file" >/dev/null
+    # Launchers such as start-umbriel and noctalia are shell scripts, not ELF.
+    if [[ $(head -c 4 -- "$file" 2>/dev/null) == $'\x7fELF' ]]; then
+        /usr/lib/ld-linux-x86-64.so.2 --list "$file" >/dev/null
+    else
+        test -s "$file"
+    fi
 done
 CHECK
 initramfs_key="$( {
-    hash_tree --exclude=./etc/xdg/fastfetch --exclude=./usr/share/silen \
+    hash_tree --exclude=./etc/xdg/fastfetch --exclude=./usr/share/fastfetch \
         --exclude=./var/lib/spk --exclude=./usr/bin/spk -C "$scratch/root"
-    printf '%s\n' "$release" "${dracut_args[@]}"
+    printf '%s\n' "$release" "${dracut_args[@]}" overlay-xino-on
 } | sha256sum | cut -d' ' -f1)"
 cache="$out/cache/initramfs"
 [[ "$(realpath -m -- "$cache")" == "$cache" ]] || die "unsafe initramfs cache path"
@@ -938,8 +1463,15 @@ if [[ -s "$initramfs" && -f "$initramfs.sha256" &&
 else
     printf 'Building Dracut initramfs for %s\n' "$release"
     podman run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
-        --env DRACUT_NO_MKNOD=1 --entrypoint /usr/bin/dracut -v "$scratch/cd/boot:/output:Z" \
-        --rootfs "$scratch/root:O" "${dracut_args[@]}" --kver "$release" /output/initramfs.img ||
+        --env DRACUT_NO_MKNOD=1 --entrypoint /usr/bin/bash -v "$scratch/cd/boot:/output:Z" \
+        --rootfs "$scratch/root:O" -ec '
+            # SPK uses hardlink identity to guard transaction recovery. Squashfs and
+            # tmpfs need explicit xino mapping for consistent device and inode numbers.
+            hook=/usr/lib/dracut/modules.d/70overlayfs/mount-overlayfs.sh
+            grep -Fq "upperdir=/run/overlayfs,workdir=/run/ovlwork" "$hook"
+            sed -i "s|upperdir=/run/overlayfs,workdir=/run/ovlwork|upperdir=/run/overlayfs,workdir=/run/ovlwork,xino=on|" "$hook"
+            exec /usr/bin/dracut "$@"
+        ' _ "${dracut_args[@]}" --kver "$release" /output/initramfs.img ||
         die "Dracut failed for $release"
     [[ -s "$scratch/cd/boot/initramfs.img" ]] || die "Dracut did not produce an initramfs"
     cp -- "$scratch/cd/boot/initramfs.img" "$scratch/initramfs.img"
@@ -995,8 +1527,8 @@ if [[ -f "$scratch/base.tar" ]]; then
     mv -T "$scratch/base.tar" "$base"
     mv -T "$scratch/base.sha256" "$base.sha256"
 fi
-mv -T -- "$scratch/$name" "$out/iso/$name"
-mv -T -- "$scratch/$name.sha256" "$out/iso/$name.sha256"
+mv -T -- "$scratch/$name" "$iso_out/$name"
+mv -T -- "$scratch/$name.sha256" "$iso_out/$name.sha256"
 mv -T -- "$scratch/inputs" "$stamp"
 rm -rf -- "$scratch"
-printf 'ISO assembled at %s/iso/%s\n' "$out" "$name"
+printf 'ISO assembled at %s/%s\n' "$iso_out" "$name"

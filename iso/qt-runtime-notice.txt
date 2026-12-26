@@ -10,6 +10,6 @@ On an installed system, you can replace the libraries and plugins in
 /usr/lib/silen/qt6 with ABI-compatible builds. To try your own Qt
 without replacing system files, run the application directly and set
 LD_LIBRARY_PATH to your library directory and QT_PLUGIN_PATH to its
-plugin directory. Set QT_QPA_PLATFORM=xcb in a COSMIC session.
+plugin directory. Set QT_QPA_PLATFORM=wayland for a Wayland session or xcb for X11.
 The applications are /usr/libexec/silen/silen-installer and
 /usr/libexec/silen/silen-welcome.

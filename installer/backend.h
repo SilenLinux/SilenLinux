@@ -21,6 +21,7 @@ struct InstallRequest {
     QString locale;
     QString timezone;
     QString password;
+    QString desktop;
 
     QByteArray serialize() const;
 };

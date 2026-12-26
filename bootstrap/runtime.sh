@@ -226,7 +226,9 @@ if [[ ! -x "$sysroot/usr/bin/sudo" ]]; then
         ./configure --prefix=/usr --sbindir=/usr/bin --libdir=/usr/lib --sysconfdir=/etc \
             --host="$target" --without-pam --without-selinux --without-ldap \
             --without-sssd --without-sendmail --disable-log-server --disable-nls \
-            --with-sudoers-uid=0 --with-sudoers-gid=0
+            --with-sudoers-uid=0 --with-sudoers-gid=0 \
+            --with-secure-path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            --with-editor=/usr/bin/vim
         make -j"$jobs"
         make DESTDIR="$sysroot" install_uid="$(id -u)" install_gid="$(id -g)" install
     )
