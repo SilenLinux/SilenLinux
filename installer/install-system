@@ -46,31 +46,31 @@ disk_reason() {
     local disk=$1 seq=$2 boot=$3 name="/sys/class/block/${1##*/}"
     local rows node kind mounts holder number found=0
     [[ $disk =~ ^/dev/(sd[a-z]+|vd[a-z]+|nvme[0-9]+n[0-9]+)$ ]] || {
-        printf 'Unsupported device name'
+        printf 'Unsupported device'
         return 1
     }
     [[ -b $disk && ! -L $disk ]] || {
-        printf 'Not a block device'
+        printf 'Not a disk'
         return 1
     }
     [[ -r $name/diskseq ]] || {
-        printf 'Disk identity is unavailable'
+        printf "Can't identify the disk"
         return 1
     }
     [[ $seq =~ ^[0-9]+$ && $(<"$name/diskseq") == "$seq" ]] || {
-        printf 'Disk identity changed'
+        printf 'The disk changed'
         return 1
     }
     [[ $'\n'$boot$'\n' != *$'\n'"$disk"$'\n'* ]] || {
-        printf 'Live installation medium'
+        printf 'You booted from this'
         return 1
     }
     [[ $(<"$name/ro") == 0 ]] || {
-        printf 'Read-only device'
+        printf 'Read only'
         return 1
     }
     [[ $(<"$name/removable") == 0 ]] || {
-        printf 'Removable device'
+        printf 'Removable'
         return 1
     }
     [[ $(<"$name/size") -ge 67108864 ]] || {
@@ -78,12 +78,12 @@ disk_reason() {
         return 1
     }
     rows=$(lsblk -rpn -o PATH,TYPE,MOUNTPOINTS "$disk") || {
-        printf 'Partition table cannot be read'
+        printf "Can't read partitions"
         return 1
     }
     while read -r node kind mounts; do
         [[ $kind == disk || $kind == part ]] || {
-            printf 'Unknown partition layout'
+            printf 'Unknown partition setup'
             return 1
         }
         [[ -z $mounts ]] || {
@@ -93,7 +93,7 @@ disk_reason() {
         number=$(<"/sys/class/block/${node##*/}/dev")
         if [[ $EUID == 0 ]]; then
             [[ -r /proc/1/mountinfo ]] || {
-                printf 'Mount state cannot be checked'
+                printf "Can't check mounts"
                 return 1
             }
             if awk -v number="$number" '$3==number {seen=1} END{exit !seen}' /proc/1/mountinfo; then
@@ -103,17 +103,17 @@ disk_reason() {
         fi
         for holder in "/sys/class/block/${node##*/}/holders/"*; do
             [[ ! -e $holder ]] || {
-                printf '%s is in use by another device' "$node"
+                printf '%s is used by another device' "$node"
                 return 1
             }
         done
         if [[ -e /proc/swaps ]]; then
             [[ -r /proc/swaps ]] || {
-                printf 'Swap state cannot be checked'
+                printf "Can't check swap"
                 return 1
             }
             if awk -v node="$node" '$1 == node {seen=1} END {exit !seen}' /proc/swaps; then
-                printf '%s is active swap' "$node"
+                printf '%s is in use as swap' "$node"
                 return 1
             fi
         fi
@@ -128,7 +128,7 @@ disk_reason() {
 
 list_disks() {
     local boot disk kind name seq reason bytes vendor model partitions status ok
-    boot=$(boot_disks) || die 'The live boot device could not be identified'
+    boot=$(boot_disks) || die "Couldn't find the boot device"
     while read -r disk kind; do
         [[ $kind == disk ]] || continue
         name="/sys/class/block/${disk##*/}"
@@ -193,21 +193,21 @@ if [[ ${1:-} == --list ]]; then
     exit 0
 fi
 
-[[ $# == 0 && $EUID == 0 ]] || die 'The installer backend requires administrative access'
-[[ $(findmnt -rnM / -o PROPAGATION) == private ]] || die 'Run the backend in a private mount namespace'
-[[ -d /sys/firmware/efi && $(uname -m) == x86_64 ]] || die 'Boot the installer in 64-bit UEFI mode'
+[[ $# == 0 && $EUID == 0 ]] || die 'The installer needs root access'
+[[ $(findmnt -rnM / -o PROPAGATION) == private ]] || die 'The installer was started the wrong way'
+[[ -d /sys/firmware/efi && $(uname -m) == x86_64 ]] || die 'Boot in 64-bit UEFI mode'
 marker=1
 for fd in disk seq confirmation user host layout variant zone language locale password desktop; do
-    IFS= read -r -d '' "$fd" || die 'The install request is incomplete'
+    IFS= read -r -d '' "$fd" || die 'Some install settings are missing'
 done
 swap=none
 IFS= read -r -d '' swap || swap=none
 [[ $swap == none || ( $swap =~ ^[0-9]+$ && $swap -ge 512 && $swap -le 65536 ) ]] ||
     die 'Invalid swap size'
-[[ $confirmation == "ERASE $disk" ]] || die 'Disk erase confirmation does not match'
+[[ $confirmation == "ERASE $disk" ]] || die "The erase confirmation doesn't match"
 [[ $user =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || die 'Invalid username'
 case "$user" in
-    root|silen|flatpak|polkitd|silen-admin) die 'The username is reserved by the system' ;;
+    root|silen|flatpak|polkitd|silen-admin) die 'That username is used by the system' ;;
 esac
 [[ $host =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] || die 'Invalid hostname'
 [[ $layout =~ ^[a-zA-Z0-9_-]+$ && $variant =~ ^[a-zA-Z0-9_-]*$ ]] || die 'Invalid keyboard layout'
@@ -224,21 +224,21 @@ case $desktop in
 esac
 
 exec 9>/run/silen-installer.lock
-flock -n 9 || die 'An installation is already running'
-boot=$(boot_disks) || die 'The live boot device could not be identified'
+flock -n 9 || die 'Another install is already running'
+boot=$(boot_disks) || die "Couldn't find the boot device"
 if ! reason=$(disk_reason "$disk" "$seq" "$boot"); then
-    die "The selected disk is unavailable: $reason"
+    die "Can't use that disk: $reason"
 fi
 
-step 'Verifying the installation image'
+step 'Checking the image'
 for tool in parted mkfs.fat mkfs.ext4 mkswap udevadm tar blkid mount umount chroot cmp diff; do
-    command -v "$tool" >/dev/null || die "Installer image is missing $tool"
+    command -v "$tool" >/dev/null || die "This image is missing $tool"
 done
 grub=$media/installer/grub
-[[ -x $grub/bin/grub-mkstandalone && -d $grub/lib/grub/x86_64-efi ]] || die 'Installer image is missing GRUB tools'
+[[ -x $grub/bin/grub-mkstandalone && -d $grub/lib/grub/x86_64-efi ]] || die 'This image is missing GRUB'
 "$grub/bin/grub-mkstandalone" --version >/dev/null
-[[ -f $image && ! -L $image && -r $media/LiveOS/squashfs.sha256 ]] || die 'Installer image is missing its filesystem digest'
-[[ $(sha256sum < "$image") == "$(<"$media/LiveOS/squashfs.sha256")" ]] || die 'System filesystem checksum failed'
+[[ -f $image && ! -L $image && -r $media/LiveOS/squashfs.sha256 ]] || die 'This image is missing its checksum'
+[[ $(sha256sum < "$image") == "$(<"$media/LiveOS/squashfs.sha256")" ]] || die 'The image is damaged, checksum failed'
 
 work=$(mktemp -d /run/silen-install.XXXXXXXX)
 src=$work/source
@@ -261,20 +261,20 @@ for setting in "$locale" "$language"; do
     [[ $setting != C.UTF-8 ]] || continue
     [[ ! -d $work/region/$setting ]] || continue
     source_locale=$(awk -v id="$setting" '$1 == id {print $2; exit}' "$src/usr/share/silen/installer-locales")
-    [[ -n $source_locale ]] || die "Locale $setting is not available on this medium"
+    [[ -n $source_locale ]] || die "$setting isn't on this image"
     I18NPATH="$src/usr/share/i18n" localedef --no-archive -i "$source_locale" -f UTF-8 "$work/region/$setting" ||
-        die "Could not generate locale $setting"
+        die "Couldn't generate $setting"
 done
 XKB_CONFIG_ROOT="$src/usr/share/xkeyboard-config-2" loadkeys -u -t --xkb-layout="$layout" --xkb-variant="$variant" \
-    > "$work/region/silen.map" || die 'The keyboard layout could not be converted for the console'
+    > "$work/region/silen.map" || die "Couldn't set up the console keyboard"
 [[ -s $work/region/silen.map ]] || die 'The console keyboard map is empty'
-loadkeys -u -t "$work/region/silen.map" >/dev/null || die 'The console keyboard map is invalid'
+loadkeys -u -t "$work/region/silen.map" >/dev/null || die "The console keyboard map doesn't work"
 
-grep -Eq '^ID=(silen|"silen")$' "$src/usr/lib/os-release" || die 'Unexpected system filesystem'
-[[ -f $src/usr/share/zoneinfo/$zone && -s $src/etc/spk/repository.toml ]] || die 'Missing timezone or SPK configuration'
-[[ -d $src/var/lib/spk && -s $src/etc/spk/root ]] || die 'Missing installed SPK database'
-[[ -u $src/usr/bin/doas && $(stat -c '%u:%a' "$src/usr/bin/doas") == 0:4755 ]] || die 'Trusted doas is missing'
-[[ -f $src/usr/bin/sudo ]] || die 'The sudo compatibility command is missing'
+grep -Eq '^ID=(silen|"silen")$' "$src/usr/lib/os-release" || die "This image isn't Silen"
+[[ -f $src/usr/share/zoneinfo/$zone && -s $src/etc/spk/repository.toml ]] || die 'Timezone or SPK config is missing'
+[[ -d $src/var/lib/spk && -s $src/etc/spk/root ]] || die 'The SPK database is missing'
+[[ -u $src/usr/bin/doas && $(stat -c '%u:%a' "$src/usr/bin/doas") == 0:4755 ]] || die 'doas is missing or has wrong permissions'
+[[ -f $src/usr/bin/sudo ]] || die 'The sudo command is missing'
 compositor=
 profile=$(<"$src/usr/share/silen/live-profile")
 # The edition is fixed by the trusted image metadata. The installer request
@@ -304,39 +304,39 @@ case $profile in
             etc/xdg/quickshell/silen-greeter/shell.qml
             usr/share/silen/greeter/hyprland.lua)
         ;;
-    *) die 'Unknown desktop profile' ;;
+    *) die 'Unknown desktop' ;;
 esac
 for file in bash firefox spk doas sudo useradd userdel usermod groupadd groupdel chpasswd dracut "${desktop_bins[@]}"; do
-    mode=$(stat -Lc %a "$src/usr/bin/$file") || die "System filesystem is missing $file"
-    [[ -f $src/usr/bin/$file ]] && (( (8#$mode & 0111) != 0 )) || die "System filesystem cannot run $file"
+    mode=$(stat -Lc %a "$src/usr/bin/$file") || die "The image is missing $file"
+    [[ -f $src/usr/bin/$file ]] && (( (8#$mode & 0111) != 0 )) || die "The image can't run $file"
 done
 system_files=(usr/libexec/silen/silen-welcome usr/libexec/silen/silen-welcome-run
     usr/share/applications/org.silenlinux.Welcome.desktop usr/lib/silen/qt6/plugins/platforms/libqxcb.so
     "${desktop_files[@]}")
 for file in "${system_files[@]}"; do
-    [[ -e $src/$file ]] || die "System filesystem is missing $file"
+    [[ -e $src/$file ]] || die "The image is missing $file"
 done
 if awk -F: -v user="$user" '$1==user && $1!="silen" {found=1} END{exit !found}' "$src/etc/passwd"; then
-    die 'The username is reserved by the system'
+    die 'That username is used by the system'
 fi
 if awk -F: -v user="$user" '$1==user {found=1} END{exit !found}' "$src/etc/group"; then
-    die 'The username is reserved by a system group'
+    die 'That username is used by a system group'
 fi
 shopt -s nullglob
 kernels=("$src"/boot/vmlinuz-*)
-((${#kernels[@]} == 1)) || die 'Expected exactly one installed kernel'
+((${#kernels[@]} == 1)) || die 'The image should have exactly one kernel'
 release=${kernels[0]##*/vmlinuz-}
 [[ $release =~ ^[A-Za-z0-9._+-]+$ && -d $src/usr/lib/modules/$release ]] || die 'Kernel modules are missing'
 
-step 'Preparing storage'
-boot=$(boot_disks) || die 'The live boot device could not be revalidated'
+step 'Setting up the disk'
+boot=$(boot_disks) || die "Couldn't recheck the boot device"
 if ! reason=$(disk_reason "$disk" "$seq" "$boot"); then
-    die "The selected disk changed or is now in use: $reason"
+    die "The disk changed or is in use: $reason"
 fi
 if [[ $swap != none ]]; then
     disk_bytes=$(<"/sys/class/block/${disk##*/}/size")
     (( disk_bytes * 512 >= (1025 + swap + 1024) * 1048576 )) ||
-        die 'The disk is too small for the requested swap size'
+        die 'The disk is too small for that much swap'
     swap_end=$((1025 + swap))
     parted --script --align optimal "$disk" mklabel gpt \
         mkpart ESP fat32 1MiB 1025MiB set 1 esp on \
@@ -348,7 +348,7 @@ else
         mkpart Silen ext4 1025MiB 100%
 fi
 udevadm settle
-[[ $(<"/sys/class/block/${disk##*/}/diskseq") == "$seq" ]] || die 'The selected disk changed during partitioning'
+[[ $(<"/sys/class/block/${disk##*/}/diskseq") == "$seq" ]] || die 'The disk changed while partitioning'
 partition_rows=$(lsblk -pnro PATH,TYPE "$disk")
 esp=
 swap_part=
@@ -377,24 +377,24 @@ else
     [[ -b $esp && -b $system ]] || die 'Expected two new partitions'
 fi
 if ! reason=$(disk_reason "$disk" "$seq" "$boot"); then
-    die "A new partition is in use: $reason"
+    die "A new partition is already in use: $reason"
 fi
 
-step 'Creating filesystems'
+step 'Formatting'
 mkfs.fat -F 32 -n SILEN_EFI "$esp"
 mkfs.ext4 -F -L SILEN_ROOT "$system"
 swap_uuid=
 if [[ $swap != none ]]; then
     mkswap -L SILEN_SWAP "$swap_part" >/dev/null
     swap_uuid=$(blkid -s UUID -o value "$swap_part")
-    [[ $swap_uuid =~ ^[a-f0-9-]{36}$ ]] || die 'Swap filesystem ID could not be read'
+    [[ $swap_uuid =~ ^[a-f0-9-]{36}$ ]] || die "Couldn't read the swap ID"
 fi
 root_uuid=$(blkid -s UUID -o value "$system")
 esp_uuid=$(blkid -s UUID -o value "$esp")
-[[ $root_uuid =~ ^[a-f0-9-]{36}$ && $esp_uuid =~ ^[A-F0-9-]{9}$ ]] || die 'Filesystem IDs could not be read'
+[[ $root_uuid =~ ^[a-f0-9-]{36}$ && $esp_uuid =~ ^[A-F0-9-]{9}$ ]] || die "Couldn't read the partition IDs"
 mount -o nosuid,nodev "$system" "$root"
 
-step 'Extracting the complete Silen system'
+step 'Copying Silen to your disk'
 extract_system "$src" "$root"
 if [[ -n ${compositor:-} && -f $src/usr/share/silen/sessions/$profile.desktop ]]; then
     install -Dm644 "$src/usr/share/silen/sessions/$profile.desktop" \
@@ -405,7 +405,7 @@ chmod 700 "$root/etc/NetworkManager/system-connections"
 install -d -m1777 "$root"/{tmp,var/tmp}
 mount -o umask=0077 "$esp" "$root/boot/efi"
 
-step 'Configuring system services'
+step 'Setting up services'
 printf '%s\n' "$host" > "$root/etc/hostname"
 printf '127.0.0.1 localhost\n127.0.1.1 %s\n::1 localhost ip6-localhost ip6-loopback\n' "$host" > "$root/etc/hosts"
 printf 'UUID=%s / ext4 defaults 0 1\nUUID=%s /boot/efi vfat umask=0077 0 2\n' "$root_uuid" "$esp_uuid" > "$root/etc/fstab"
@@ -476,26 +476,26 @@ else
 fi
 ln -sfn /usr/lib/systemd/system/graphical.target "$root/etc/systemd/system/default.target"
 
-step 'Creating the user account'
-chroot "$root" userdel silen || die 'The live account could not be removed'
-grep -q '^silen:' "$root/etc/passwd" && die 'The live account is still present'
+step 'Creating your user'
+chroot "$root" userdel silen || die "Couldn't remove the live user"
+grep -q '^silen:' "$root/etc/passwd" && die 'The live user is still there'
 if grep -q '^silen:' "$root/etc/group"; then
-    chroot "$root" groupdel silen || die 'The live group could not be removed'
+    chroot "$root" groupdel silen || die "Couldn't remove the live group"
 fi
 grep -q '^silen-admin:' "$root/etc/group" || chroot "$root" groupadd silen-admin ||
-    die 'The administrator group could not be created'
+    die "Couldn't create the admin group"
 groups=silen-admin
 for group in video render; do
     if grep -q "^$group:" "$root/etc/group"; then groups+=",$group"; fi
 done
 chroot "$root" useradd -m -U -G "$groups" -s /usr/bin/bash "$user" ||
-    die 'The user account could not be created'
-grep -q "^$user:" "$root/etc/passwd" || die 'The new user account is missing'
+    die "Couldn't create your user"
+grep -q "^$user:" "$root/etc/passwd" || die 'Your new user is missing'
 printf '%s:%s\n' "$user" "$password" | chroot "$root" chpasswd -c SHA512 ||
-    die 'The account password could not be set'
+    die "Couldn't set your password"
 unset password
 awk -F: -v user="$user" '$1==user && $2 ~ /^\$6\$/ {ok=1} END{exit !ok}' "$root/etc/shadow" ||
-    die 'The account password is not stored correctly'
+    die "Your password wasn't saved properly"
 rm -f "$root/etc/doas.conf"
 cat > "$root/etc/doas.conf" <<'EOF'
 permit persist :silen-admin
@@ -504,7 +504,7 @@ EOF
 chmod 0440 "$root/etc/doas.conf"
 chown root:root "$root/etc/doas.conf"
 if grep -q '^permit nopass silen$' "$root/etc/doas.conf"; then
-    die 'The live passwordless rule was left on the installed system'
+    die 'The live doas rule is still on the new system'
 fi
 install -d -m 0755 -o root -g root "$root/usr/local/bin" "$root/usr/local/sbin"
 if [[ -x $root/usr/bin/vim && ! -e $root/usr/bin/vi ]]; then
@@ -512,12 +512,12 @@ if [[ -x $root/usr/bin/vim && ! -e $root/usr/bin/vi ]]; then
 fi
 [[ -x $root/usr/bin/vi ]] || die 'vi is not installed'
 if [[ $profile == hyprland ]]; then
-    [[ $desktop == fresh ]] || die 'Hyprland uses the standard configuration'
+    [[ $desktop == fresh ]] || die 'Hyprland only supports a fresh config'
     [[ -x /usr/libexec/silen/apply-hyprland-config ]] ||
-        die 'Hyprland configuration helper is missing'
+        die 'The Hyprland setup script is missing'
     /usr/libexec/silen/apply-hyprland-config --root "$root" --user "$user" --choice fresh
 elif [[ $desktop != image ]]; then
-    die 'This image does not offer a desktop configuration choice'
+    die "This image doesn't have desktop options"
 fi
 cat > "$root/etc/pam.d/doas" <<'PAM'
 auth required pam_unix.so
@@ -529,19 +529,19 @@ printf '%s\n' 'password required pam_unix.so sha512 shadow' > "$root/etc/pam.d/p
 chmod 0644 "$root/etc/pam.d/doas" "$root/etc/pam.d/passwd"
 chroot "$root" doas -C /etc/doas.conf
 # The live image has a public root password. Admins use doas instead.
-chroot "$root" usermod -p '!' root || die 'The root account could not be locked'
-grep -q '^root:!:' "$root/etc/shadow" || die 'The root account is not locked'
-[[ $(stat -c '%u:%a' "$root/usr/bin/doas") == 0:4755 ]] || die 'Installed doas permissions are incorrect'
+chroot "$root" usermod -p '!' root || die "Couldn't lock the root account"
+grep -q '^root:!:' "$root/etc/shadow" || die "The root account isn't locked"
+[[ $(stat -c '%u:%a' "$root/usr/bin/doas") == 0:4755 ]] || die 'doas has the wrong permissions'
 sed -i "s/<policy user=\"silen\">/<policy user=\"$user\">/" "$root/usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf"
 grep -q "<policy user=\"$user\">" "$root/usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf" ||
-    die 'NetworkManager policy was not updated for the new account'
+    die "Couldn't set up network access for your user"
 
 step 'Checking SPK and Firefox'
 cmp "$src/etc/spk/repository.toml" "$root/etc/spk/repository.toml"
 diff -qr "$src/var/lib/spk" "$root/var/lib/spk"
 grep -q '^x-scheme-handler/https=firefox.desktop;' "$root/etc/xdg/mimeapps.list"
 
-step 'Generating initramfs'
+step 'Building initramfs'
 mount --rbind /dev "$root/dev"
 mount -t proc proc "$root/proc"
 mount -t sysfs -o ro,nosuid,nodev,noexec sysfs "$root/sys"
@@ -552,7 +552,7 @@ if [[ -f $src/usr/lib/modprobe.d/silen-nvidia-drm.conf ]]; then
     grub_args='rd.driver.blacklist=nouveau modprobe.blacklist=nouveau'
 fi
 chroot "$root" dracut "${args[@]}" "/boot/initramfs-$release.img" "$release"
-[[ -s $root/boot/initramfs-$release.img ]] || die 'Dracut did not produce an initramfs'
+[[ -s $root/boot/initramfs-$release.img ]] || die "Couldn't build the initramfs"
 
 step 'Installing GRUB'
 install -d "$root/boot/grub"
@@ -568,70 +568,70 @@ install -d "$root/boot/efi/EFI/BOOT"
 "$grub/bin/grub-mkstandalone" --directory="$grub/lib/grub/x86_64-efi" --format=x86_64-efi \
     --fonts='' --locales='' --modules='part_gpt fat ext2 search search_fs_uuid linux normal' \
     --output="$root/boot/efi/EFI/BOOT/BOOTX64.EFI" "boot/grub/grub.cfg=$root/boot/grub/grub.cfg"
-[[ -s $root/boot/efi/EFI/BOOT/BOOTX64.EFI ]] || die 'GRUB did not produce an EFI loader'
+[[ -s $root/boot/efi/EFI/BOOT/BOOTX64.EFI ]] || die "Couldn't install GRUB"
 
-step 'Verifying the installed system'
+step 'Checking the new system'
 for file in usr/bin/bash usr/bin/firefox usr/bin/spk usr/bin/doas usr/bin/sudo "${desktop_bins[@]/#/usr/bin/}" "${system_files[@]}"; do
-    [[ -e $root/$file ]] || die "The installed system is missing $file"
+    [[ -e $root/$file ]] || die "The new system is missing $file"
 done
 for file in etc/xdg/fastfetch/config.jsonc usr/share/fastfetch/silen.txt \
     etc/fonts/conf.d/60-silen-monospace.conf \
     usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf \
     usr/share/fonts/jetbrains-mono-nerd/JetBrainsMonoNerdFont-Regular.ttf \
     usr/share/fonts/noto/NotoSansMono-Regular.ttf; do
-    [[ -e $root/$file ]] || die "The installed system is missing $file"
+    [[ -e $root/$file ]] || die "The new system is missing $file"
 done
-[[ -s $root/boot/vmlinuz-$release ]] || die 'The installed kernel is missing'
-[[ -s $root/boot/initramfs-$release.img ]] || die 'The installed initramfs is missing'
-[[ -s $root/boot/grub/grub.cfg && -s $root/boot/efi/EFI/BOOT/BOOTX64.EFI ]] || die 'The installed boot files are incomplete'
-grep -q "root=UUID=$root_uuid" "$root/boot/grub/grub.cfg" || die 'GRUB does not point at the new root filesystem'
-grep -q "^UUID=$root_uuid / ext4 " "$root/etc/fstab" || die 'The root filesystem is missing from fstab'
+[[ -s $root/boot/vmlinuz-$release ]] || die 'The new system has no kernel'
+[[ -s $root/boot/initramfs-$release.img ]] || die 'The new system has no initramfs'
+[[ -s $root/boot/grub/grub.cfg && -s $root/boot/efi/EFI/BOOT/BOOTX64.EFI ]] || die 'Boot files are incomplete'
+grep -q "root=UUID=$root_uuid" "$root/boot/grub/grub.cfg" || die "GRUB doesn't point at the new system"
+grep -q "^UUID=$root_uuid / ext4 " "$root/etc/fstab" || die 'The root partition is missing from fstab'
 if [[ $swap != none ]]; then
     grep -q "^UUID=$swap_uuid none swap " "$root/etc/fstab" || die 'The swap partition is missing from fstab'
-    [[ $(blkid -s TYPE -o value "$swap_part") == swap ]] || die 'The swap filesystem is missing'
+    [[ $(blkid -s TYPE -o value "$swap_part") == swap ]] || die 'Swap is missing'
 fi
-grep -Eq '^ID=(silen|"silen")$' "$root/usr/lib/os-release" || die 'The installed system is not Silen Linux'
-grep -q "^$user:" "$root/etc/passwd" || die 'The installed system is missing the user account'
-grep -q '^silen-admin:' "$root/etc/group" || die 'The installed system is missing the admin group'
+grep -Eq '^ID=(silen|"silen")$' "$root/usr/lib/os-release" || die "The new system isn't Silen"
+grep -q "^$user:" "$root/etc/passwd" || die 'The new system is missing your user'
+grep -q '^silen-admin:' "$root/etc/group" || die 'The new system is missing the admin group'
 chroot "$root" id -nG "$user" | tr ' ' '\n' | grep -qx silen-admin ||
-    die 'The user account is not in the admin group'
+    die "Your user isn't in the admin group"
 grep -qxF 'permit persist :silen-admin' "$root/etc/doas.conf" ||
-    die 'Password doas is not configured'
+    die "doas isn't set up for your user"
 grep -qxF 'permit nopass root' "$root/etc/doas.conf" ||
-    die 'Root doas is not configured'
+    die "doas isn't set up for root"
 if [[ $profile == hyprland ]]; then
     grep -qx fresh "$root/etc/silen/desktop-config" ||
-        die 'Hyprland configuration was not recorded'
+        die "Hyprland config wasn't recorded"
     [[ -s $root/home/$user/.config/hypr/hyprland.lua ]] ||
-        die 'Hyprland configuration was not installed for the user'
+        die "Hyprland config wasn't set up for your user"
     [[ ! -e $root/home/$user/.config/quickshell/ii ]] ||
-        die 'The Hyprland configuration contains an unsupported shell'
+        die 'The Hyprland config uses an unsupported shell'
 fi
-[[ $(stat -c '%u:%a' "$root/usr/bin/doas") == 0:4755 ]] || die 'Installed doas permissions are incorrect'
+[[ $(stat -c '%u:%a' "$root/usr/bin/doas") == 0:4755 ]] || die 'doas has the wrong permissions'
 [[ ! -e $root/usr/libexec/silen/install-system && ! -e $root/usr/libexec/silen/silen-installer &&
    ! -e $root/usr/libexec/silen/silen-tui-installer ]] ||
-    die 'The live installer was copied to the installed system'
+    die 'The installer ended up on the new system'
 if [[ -n ${compositor:-} ]]; then
     [[ -L $root/etc/systemd/system/multi-user.target.wants/silen-greeter.service ]] ||
-        die 'The graphical login is not enabled'
+        die "The login screen isn't enabled"
     if grep -q initial_session "$root/etc/greetd/silen-greeter.toml"; then
-        die 'The installed system still logs in automatically'
+        die 'The new system still logs in on its own'
     fi
     [[ -x $root/usr/bin/$(session_bin_for "$profile") ]] ||
-        die 'The image desktop session is not installed'
+        die 'The desktop session is missing'
 else
     [[ -L $root/etc/systemd/system/multi-user.target.wants/cosmic-greeter.service ]] ||
-        die 'The graphical login is not enabled'
+        die "The login screen isn't enabled"
     if grep -q initial_session "$root/etc/greetd/cosmic-greeter.toml"; then
-        die 'The installed system still logs in automatically'
+        die 'The new system still logs in on its own'
     fi
 fi
-cmp "$src/etc/spk/repository.toml" "$root/etc/spk/repository.toml" || die 'The SPK repository configuration changed'
-[[ -f $root/usr/share/zoneinfo/$zone ]] || die 'The installed timezone data is missing'
+cmp "$src/etc/spk/repository.toml" "$root/etc/spk/repository.toml" || die 'The SPK repo config changed'
+[[ -f $root/usr/share/zoneinfo/$zone ]] || die 'Timezone data is missing'
 
-step 'Finalizing installation'
+step 'Finishing up'
 sync
 umount -R "$root"
 umount "$src"
-stage 'Installation completed. Remove the installation medium and reboot.'
+stage 'Silen is ready, remove the USB or ISO and reboot'
 printf 'SILEN_VERIFIED\n'

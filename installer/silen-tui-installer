@@ -27,14 +27,14 @@ wt() {
 
 live_shell() {
     if [[ -t 0 && -t 1 ]]; then
-        printf '\nType exit to return to the desktop.\n'
+        printf '\nType exit to go back to the desktop\n'
         exec /usr/bin/bash -i
     fi
     exit 0
 }
 
 confirm_cancel() {
-    if wt --yesno "Cancel installation and open the live shell?" 10 64; then
+    if wt --yesno "Quit the installer and open a shell?" 10 64; then
         live_shell
     fi
 }
@@ -72,7 +72,7 @@ default_formats() {
 
 load_locales() {
     local file="$tui_root/usr/share/silen/installer-locales"
-    [[ -r $file ]] || die "language list is missing: $file"
+    [[ -r $file ]] || die "can't find the language list: $file"
     mapfile -t locale_ids < <({
         printf 'C.UTF-8\n'
         awk -F'\t' 'NF >= 2 { print $1 }' "$file"
@@ -102,7 +102,7 @@ load_timezones() {
     local zone="$tui_root/usr/share/zoneinfo"
     local table="$zone/zone.tab"
     [[ -r $table ]] || table="$zone/zone1970.tab"
-    [[ -r $table ]] || die "timezone list is missing under $zone"
+    [[ -r $table ]] || die "can't find the timezone list in $zone"
     local countries="$zone/iso3166.tab"
     local lines line id label
     if [[ -r $countries ]]; then
@@ -144,7 +144,7 @@ load_timezones() {
         timezone_ids+=("$id")
         timezone_items+=("$id" "$label")
     done
-    ((${#timezone_ids[@]})) || die "timezone list is empty"
+    ((${#timezone_ids[@]})) || die "the timezone list is empty"
 }
 
 xml_text() {
@@ -161,7 +161,7 @@ xml_text() {
 load_keyboards() {
     local rules="$tui_root/usr/share/xkeyboard-config-2/rules/evdev.xml"
     [[ -r $rules ]] || rules="$tui_root/usr/share/X11/xkb/rules/evdev.xml"
-    [[ -r $rules ]] || die "keyboard layout list is missing"
+    [[ -r $rules ]] || die "can't find the keyboard list"
     xkb_rules=$rules
     local lines line id label
     mapfile -t lines < <(awk '
@@ -224,7 +224,7 @@ load_keyboards() {
         keyboard_ids+=("$id")
         keyboard_items+=("$id" "$label")
     done
-    ((${#keyboard_ids[@]})) || die "keyboard layout list is empty"
+    ((${#keyboard_ids[@]})) || die "the keyboard list is empty"
 }
 
 load_variants() {
@@ -319,7 +319,7 @@ step_language() {
     default=$(default_from_env)
     while true; do
         if choice=$(wt --title "Language" --default-item "$default" --menu \
-            "Choose the language for system messages." 20 74 12 "${locale_menu[@]}" 3>&1 1>&2 2>&3); then
+            "Select your language" 20 74 12 "${locale_menu[@]}" 3>&1 1>&2 2>&3); then
             language=$choice
             return
         fi
@@ -331,8 +331,8 @@ step_formats() {
     local choice default
     default=$(default_formats)
     while true; do
-        if choice=$(wt --title "Locale" --default-item "$default" --menu \
-            "Choose the regional format for numbers, dates and currency." 20 74 12 "${locale_menu[@]}" 3>&1 1>&2 2>&3); then
+        if choice=$(wt --title "Region format" --default-item "$default" --menu \
+            "Select how dates and numbers look" 20 74 12 "${locale_menu[@]}" 3>&1 1>&2 2>&3); then
             locale=$choice
             return
         fi
@@ -344,8 +344,8 @@ step_keyboard() {
     local choice default
     default=$(printf '%s\n%s' "$(default_keyboard)" | sed -n 1p)
     while true; do
-        if choice=$(wt --title "Keyboard layout" --default-item "$default" --menu \
-            "Choose your keyboard layout." 20 74 12 "${keyboard_items[@]}" 3>&1 1>&2 2>&3); then
+        if choice=$(wt --title "Keyboard" --default-item "$default" --menu \
+            "Select your keyboard" 20 74 12 "${keyboard_items[@]}" 3>&1 1>&2 2>&3); then
             layout=$choice
             return
         fi
@@ -368,7 +368,7 @@ step_variant() {
     fi
     while true; do
         if choice=$(wt --title "Keyboard variant" --default-item "${default:-__default__}" --menu \
-            "Choose a variant for the $layout layout." 20 74 12 "${items[@]}" 3>&1 1>&2 2>&3); then
+            "Select a variant for $layout" 20 74 12 "${items[@]}" 3>&1 1>&2 2>&3); then
             if [[ $choice == __default__ ]]; then
                 variant=
             else
@@ -385,7 +385,7 @@ step_timezone() {
     default=$(default_timezone)
     while true; do
         if choice=$(wt --title "Timezone" --default-item "$default" --menu \
-            "Choose your timezone." 20 74 12 "${timezone_items[@]}" 3>&1 1>&2 2>&3); then
+            "Select your timezone" 20 74 12 "${timezone_items[@]}" 3>&1 1>&2 2>&3); then
             zone=$choice
             return
         fi
@@ -422,14 +422,15 @@ valid_password() {
 step_hostname() {
     local input default=silen
     while true; do
-        if input=$(wt --title "Hostname" --inputbox \
-            "Enter a name for this computer." 10 70 "$default" 3>&1 1>&2 2>&3); then
+        if input=$(wt --title "Computer name" --inputbox \
+            "Name your computer" 10 70 "$default" 3>&1 1>&2 2>&3); then
             if valid_hostname "$input"; then
                 host=$input
                 return
             fi
-            wt --title "Hostname" --msgbox \
-                "Use letters, digits and hyphens. Do not start or end with a hyphen." 10 70
+            wt --title "Computer name" --msgbox \
+                "Use letters, numbers and hyphens
+It can't start or end with a hyphen" 10 70
         else
             confirm_cancel
         fi
@@ -440,13 +441,14 @@ step_username() {
     local input
     while true; do
         if input=$(wt --title "Username" --inputbox \
-            "Enter your username. Use lowercase letters, digits, underscores and hyphens." 11 70 "" 3>&1 1>&2 2>&3); then
+            "Enter your username
+Lowercase letters, numbers, - and _" 11 70 "" 3>&1 1>&2 2>&3); then
             if valid_username "$input"; then
                 user=$input
                 return
             fi
             wt --title "Username" --msgbox \
-                "That username is already in use or not allowed. Choose another." 10 70
+                "You can't use that username, try another" 10 70
         else
             confirm_cancel
         fi
@@ -457,14 +459,14 @@ step_password() {
     local input
     while true; do
         if input=$(wt --title "Password" --passwordbox \
-            "Enter a password for $user." 10 70 "" 3>&1 1>&2 2>&3); then
+            "Enter a password for $user" 10 70 "" 3>&1 1>&2 2>&3); then
             if valid_password "$input"; then
                 password=$input
                 unset input
                 return
             fi
             wt --title "Password" --msgbox \
-                "The password cannot be empty or contain a colon or newline." 10 70
+                "The password can't be empty or have a colon in it" 10 70
         else
             confirm_cancel
         fi
@@ -475,12 +477,12 @@ step_password_confirm() {
     local input
     while true; do
         if input=$(wt --title "Confirm password" --passwordbox \
-            "Enter the password again." 10 70 "" 3>&1 1>&2 2>&3); then
+            "Enter it again" 10 70 "" 3>&1 1>&2 2>&3); then
             if [[ $input == "$password" ]]; then
                 unset input
                 return
             fi
-            wt --title "Confirm password" --msgbox "The passwords do not match. Try again." 10 70
+            wt --title "Confirm password" --msgbox "Passwords don't match, try again" 10 70
             step_password
         else
             confirm_cancel
@@ -495,7 +497,7 @@ desktop_label() {
         nvidia-legacy) printf 'COSMIC (NVIDIA 580 Legacy)' ;;
         niri) printf 'Niri' ;;
         hyprland) printf 'Hyprland' ;;
-        *) printf 'Silen Linux desktop' ;;
+        *) printf 'Silen desktop' ;;
     esac
 }
 
@@ -513,10 +515,10 @@ step_desktop() {
     graphics_profile=$(tr -d '[:space:]' < "$tui_root/usr/share/silen/graphics-profile" 2>/dev/null || true)
     if [[ $live_profile == hyprland ]]; then
         desktop_config=fresh
-        desktop_note='Fresh Hyprland configuration.'
+        desktop_note='Hyprland starts with a fresh config'
     else
         desktop_config=image
-        desktop_note='The desktop comes from this image.'
+        desktop_note='This is the desktop that comes with the image'
     fi
     wt --title "Desktop" --msgbox \
         "Desktop: $(desktop_label)
@@ -553,10 +555,10 @@ step_disk() {
         disk_items=()
         eligible=0
         if ! raw=$("$helper" --list 2>&1); then
-            wt --title "Disk" --msgbox "Disks could not be detected.
+            wt --title "Disk" --msgbox "Couldn't find your disks
 
 $raw" 12 70
-            if wt --title "Disk" --yesno "Scan again?" 10 60; then
+            if wt --title "Disk" --yesno "Look again?" 10 60; then
                 continue
             fi
             confirm_cancel
@@ -591,7 +593,7 @@ $raw" 12 70
                 item="$size | $name | Ready"
                 eligible=$((eligible + 1))
             else
-                item="$size | $name | Unavailable: $status"
+                item="$size | $name | Can't use: $status"
             fi
             disk_items+=("$path" "$item")
             disk_sequences[$path]=$seq
@@ -602,20 +604,21 @@ $raw" 12 70
             disk_partition_info[$path]=$parts
         done
         if ((${#disk_items[@]} == 0)); then
-            wt --title "Disk" --msgbox "No disks were found." 10 60
-            if wt --title "Disk" --yesno "Scan again?" 10 60; then
+            wt --title "Disk" --msgbox "No disks found" 10 60
+            if wt --title "Disk" --yesno "Look again?" 10 60; then
                 continue
             fi
             confirm_cancel
             continue
         fi
         if ! choice=$(wt --title "Disk" --menu \
-            "Choose the disk to erase and install on. At least 32 GiB is required." 20 76 12 "${disk_items[@]}" 3>&1 1>&2 2>&3); then
+            "Select your disk
+Everything on it will be erased. You need at least 32 GiB" 20 76 10 "${disk_items[@]}" 3>&1 1>&2 2>&3); then
             confirm_cancel
             continue
         fi
         if [[ ${disk_eligibility[$choice]:-no} != yes ]]; then
-            wt --title "Disk" --msgbox "$choice cannot be used: ${disk_statuses[$choice]:-unavailable}" 10 70
+            wt --title "Disk" --msgbox "Can't use $choice: ${disk_statuses[$choice]:-unavailable}" 10 70
             continue
         fi
         disk=$choice
@@ -630,13 +633,13 @@ $raw" 12 70
 step_layout() {
     local choice default=none
     while true; do
-        if choice=$(wt --title "Partition layout" --notags --default-item "$default" --menu \
-            "Choose the partition layout.
+        if choice=$(wt --title "Swap" --notags --default-item "$default" --menu \
+            "Do you want swap?
 
-The disk gets a new GPT partition table:
-- 1 GiB EFI system partition (FAT32)
-- optional swap partition
-- remaining space as ext4 root" 20 76 4 \
+The disk will be split into
+- 1 GiB boot partition (EFI)
+- swap if you pick it
+- everything else for Silen (ext4)" 20 70 4 \
             none "No swap" \
             2048 "2 GiB swap" \
             4096 "4 GiB swap" \
@@ -650,62 +653,65 @@ The disk gets a new GPT partition table:
 
 layout_summary() {
     if [[ $swap == none ]]; then
-        printf '%s' "  1  EFI system (FAT32, 1 GiB) -> /boot/efi
-  2  Root (ext4, remaining space) -> /"
+        printf '%s' "  1  Boot (EFI, 1 GiB) -> /boot/efi
+  2  Silen (ext4, the rest) -> /"
     else
         local gib=$((swap / 1024))
-        printf '%s' "  1  EFI system (FAT32, 1 GiB) -> /boot/efi
-  2  Swap (swap, $gib GiB)
-  3  Root (ext4, remaining space) -> /"
+        printf '%s' "  1  Boot (EFI, 1 GiB) -> /boot/efi
+  2  Swap ($gib GiB)
+  3  Silen (ext4, the rest) -> /"
     fi
 }
 
 summary_text() {
     local keyboard=$layout${variant:+-$variant}
-    local partitions=${disk_partitions:-None}
-    if [[ ${#partitions} -gt 140 ]]; then
-        partitions="${partitions:0:137}..."
+    local partitions= entry part part_size rest
+    local -a entries
+    IFS=';' read -r -a entries <<< "$disk_partitions"
+    for entry in "${entries[@]}"; do
+        IFS='|' read -r part part_size rest <<< "$entry"
+        [[ -z $part ]] || partitions+="${partitions:+, }${part##*/} ($part_size)"
+    done
+    partitions=${partitions:-Nothing}
+    if [[ ${#partitions} -gt 120 ]]; then
+        partitions="${partitions:0:117}..."
     fi
-    local swap_text="No swap"
-    [[ $swap == none ]] || swap_text="$((swap / 1024)) GiB"
     printf '%s' "Language: $language
-Formats:  $locale
+Region:   $locale
 Keyboard: $keyboard
 Timezone: $zone
 User:     $user on $host
 Desktop:  $(desktop_label)
 
 Disk:     $disk ($disk_model, $disk_size)
-Existing: $partitions
-Layout:
-$(layout_summary)
-Swap:     $swap_text
-Boot:     UEFI with GRUB"
+On it:    $partitions
+$(layout_summary)"
 }
 
 confirm_erase() {
     local expected="ERASE $disk" input
     while true; do
-        if ! wt --title "Confirm installation" --defaultno --yesno \
+        if ! wt --title "Ready to install Silen?" --defaultno --yesno \
             "$(summary_text)
 
-Erase $disk and install Silen Linux?
-All data on $disk will be deleted." 24 78; then
-            if wt --title "Cancel" --yesno "Cancel installation and open the live shell?" 10 64; then
+WARNING: this erases $disk
+All data on it will be deleted and can't be recovered" 22 78; then
+            if wt --title "Quit" --yesno "Quit the installer and open a shell?" 10 64; then
                 live_shell
             fi
             continue
         fi
         while true; do
-            if ! input=$(wt --title "Confirm installation" --inputbox \
-                "Type $expected to confirm erasing $disk." 11 74 "" 3>&1 1>&2 2>&3); then
+            if ! input=$(wt --title "Erase disk" --inputbox \
+                "All data on $disk will be lost
+Type $expected to continue" 11 74 "" 3>&1 1>&2 2>&3); then
                 break
             fi
             if [[ $input == "$expected" ]]; then
                 confirmation=$input
                 return
             fi
-            wt --title "Confirm installation" --msgbox "Type $expected exactly." 10 70
+            wt --title "Erase disk" --msgbox "Type $expected exactly" 10 70
         done
     done
 }
@@ -725,15 +731,15 @@ gauge_write() {
 step_install() {
     local status_line line cur total label pct last_line= verified=0
     install_error=
-    [[ -x $helper ]] || { install_error="The installer backend is missing."; return 1; }
-    command -v unshare >/dev/null || { install_error="The live image is missing unshare."; return 1; }
+    [[ -x $helper ]] || { install_error="The installer backend is missing"; return 1; }
+    command -v unshare >/dev/null || { install_error="This image is missing unshare"; return 1; }
     if ((EUID != 0)); then
-        command -v doas >/dev/null || { install_error="The live image is missing doas."; return 1; }
+        command -v doas >/dev/null || { install_error="This image is missing doas"; return 1; }
     fi
     [[ -z $work ]] || rm -rf -- "$work"
-    work=$(mktemp -d "${TMPDIR:-/tmp}/silen-tui-XXXXXXXX") || { install_error="A temporary directory could not be created."; return 1; }
+    work=$(mktemp -d "${TMPDIR:-/tmp}/silen-tui-XXXXXXXX") || { install_error="Couldn't create a temporary folder"; return 1; }
     mkfifo "$work/progress" "$work/output"
-    wt --title "Installing Silen Linux" --gauge "Starting installation..." 12 72 0 < "$work/progress" &
+    wt --title "Installing Silen" --gauge "Starting..." 12 72 0 < "$work/progress" &
     local gauge=$!
     exec 4<>"$work/progress"
     (
@@ -773,7 +779,7 @@ step_install() {
     status_line=
     [[ -r $work/status ]] && IFS= read -r status_line < "$work/status"
     if [[ $status_line == 0 && $verified == 1 ]]; then
-        gauge_write 100 "Installation complete."
+        gauge_write 100 "Done"
         exec 4>&-
         wait "$gauge" 2>/dev/null || true
         return 0
@@ -782,9 +788,9 @@ step_install() {
         if [[ -n $last_line ]]; then
             install_error=$last_line
         elif [[ -n $status_line ]]; then
-            install_error="The installer exited with status $status_line."
+            install_error="The installer stopped with status $status_line"
         else
-            install_error="The installer did not finish."
+            install_error="The installer didn't finish"
         fi
     fi
     exec 4>&-
@@ -804,27 +810,25 @@ step_finish() {
     local success=$1 choice
     while true; do
         if ((success)); then
-            if choice=$(wt --title "Finished" --nocancel --menu \
-                "Installation completed.
+            if choice=$(wt --title "Silen is ready" --nocancel --menu \
+                "Remove the USB or ISO before rebooting
 
-Remove the install medium before rebooting.
-
-What do you want to do?" 16 72 6 \
-                reboot "Reboot now" poweroff "Power off" shell "Exit to live shell" 3>&1 1>&2 2>&3); then
+What now?" 16 72 6 \
+                reboot "Reboot" poweroff "Power off" shell "Open a shell" 3>&1 1>&2 2>&3); then
                 case $choice in
                     reboot)
-                        if wt --title "Reboot" --yesno "Remove the install medium, then reboot now?" 10 66; then
+                        if wt --title "Reboot" --yesno "Removed the USB or ISO? Reboot now?" 10 66; then
                             if run_root /usr/bin/systemctl reboot; then
                                 exit 0
                             fi
-                            wt --title "Reboot" --msgbox "Reboot failed. Use Exit to live shell." 10 66
+                            wt --title "Reboot" --msgbox "Couldn't reboot, open a shell instead" 10 66
                         fi
                         ;;
                     poweroff)
                         if run_root /usr/bin/systemctl poweroff; then
                             exit 0
                         fi
-                        wt --title "Power off" --msgbox "Power off failed. Use Exit to live shell." 10 66
+                        wt --title "Power off" --msgbox "Couldn't power off, open a shell instead" 10 66
                         ;;
                     shell)
                         live_shell
@@ -835,17 +839,17 @@ What do you want to do?" 16 72 6 \
             fi
         else
             wt --title "Installation failed" --msgbox \
-                "Installation did not complete.
+                "Silen wasn't installed
 
-You can return to the live shell and try again." 12 70
+You can open a shell and try again" 12 70
             live_shell
         fi
     done
 }
 
 main() {
-    [[ -t 0 && -t 1 ]] || die "run this installer in a terminal"
-    command -v whiptail >/dev/null || die "whiptail is missing"
+    [[ -t 0 && -t 1 ]] || die "run this in a terminal"
+    command -v whiptail >/dev/null || die "whiptail is not installed"
     trap cleanup EXIT
     load_locales
     local locale_menu=()
@@ -862,12 +866,12 @@ main() {
     declare -gA disk_sequences disk_names disk_sizes disk_eligibility disk_statuses disk_partition_info
 
     wt --title "Welcome" --msgbox \
-        "Welcome to Silen Linux.
+        "Welcome to Silen Linux
 
-This installer copies the live system to a disk.
-It erases the disk you choose.
+This installs Silen on your computer
+The disk you pick will be completely erased
 
-Keep the computer connected to power." 14 70
+Keep it plugged in" 14 70
     step_language
     step_formats
     step_keyboard
@@ -890,10 +894,8 @@ Keep the computer connected to power." 14 70
         fi
         unset password
         password=
-        wt --title "Installation failed" --msgbox "Installation failed.
-
-$install_error" 16 74
-        if wt --title "Installation failed" --yesno "Choose the disk again and retry?" 10 64; then
+        wt --title "Installation failed" --msgbox "$install_error" 16 74
+        if wt --title "Installation failed" --yesno "Try again?" 10 64; then
             step_password
             step_password_confirm
             step_disk
