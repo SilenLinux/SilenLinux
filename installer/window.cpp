@@ -533,9 +533,9 @@ void MainWindow::reboot()
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (answer != QMessageBox::Yes)
         return;
-    const QString sudo = QStandardPaths::findExecutable(QStringLiteral("sudo"));
-    if (sudo.isEmpty()) {
-        m_completion->setError(QStringLiteral("sudo is missing. Reboot manually."));
+    const QString escalate = QStandardPaths::findExecutable(QStringLiteral("doas"));
+    if (escalate.isEmpty()) {
+        m_completion->setError(QStringLiteral("doas is missing. Reboot manually."));
         return;
     }
     auto *process = new QProcess(this);
@@ -551,7 +551,7 @@ void MainWindow::reboot()
             m_completion->setError(QStringLiteral("Reboot failed. Reboot manually."));
         process->deleteLater();
     });
-    process->start(sudo, {QStringLiteral("-n"), QStringLiteral("/usr/bin/systemctl"), QStringLiteral("reboot")});
+    process->start(escalate, {QStringLiteral("-n"), QStringLiteral("/usr/bin/systemctl"), QStringLiteral("reboot")});
 }
 
 void MainWindow::resizeEvent(QResizeEvent *event)

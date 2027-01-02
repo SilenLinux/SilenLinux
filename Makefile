@@ -8,13 +8,16 @@ SILEN_DEV_IMAGE ?= localhost/silen-dev:trixie
 export SILEN_DEV_IMAGE
 export SILEN_DEFAULT_DEV_IMAGE := localhost/silen-dev:trixie
 
-editions := umbriel niri hyprland
+ifneq ($(filter umbriel iso-umbriel,$(MAKECMDGOALS)),)
+$(error Umbriel is not an ISO edition)
+endif
+editions := niri hyprland
 edition := $(filter $(editions),$(MAKECMDGOALS))
 ifneq ($(word 2,$(edition)),)
-$(error Select one desktop: umbriel, niri or hyprland)
+$(error Select one desktop: niri or hyprland)
 endif
 nvidia_goals := $(filter nvidia-iso nvidia-iso-legacy,$(MAKECMDGOALS))
-iso_goals := $(filter iso iso-umbriel iso-niri iso-hyprland,$(MAKECMDGOALS))
+iso_goals := $(filter iso iso-niri iso-hyprland,$(MAKECMDGOALS))
 ifneq ($(nvidia_goals),)
 ifneq ($(iso_goals),)
 $(error Build one image at a time)
@@ -78,18 +81,16 @@ _clean _distclean:
 help:
 	@printf '%s\n' \
 	  'make iso                Build the standard COSMIC live ISO' \
-	  'make iso umbriel        Build Silen Umbriel (also iso-umbriel)' \
 	  'make iso niri           Build Silen Niri (also iso-niri)' \
 	  'make iso hyprland       Build Silen Hyprland (also iso-hyprland)' \
 	  'make nvidia-iso         Build the COSMIC live ISO with NVIDIA 610' \
 	  'make nvidia-iso niri    Build the Niri live ISO with NVIDIA 610' \
-	  'make nvidia-iso umbriel Build the Umbriel live ISO with NVIDIA 610' \
 	  'make nvidia-iso hyprland' \
 	  '                       Build the Hyprland live ISO with NVIDIA 610' \
 	  'make nvidia-iso-legacy  Build the COSMIC live ISO with NVIDIA 580' \
 	  'make nvidia-iso-legacy hyprland' \
 	  '                       Build the Hyprland live ISO with NVIDIA 580' \
-	  'Images land in their own out/ directory, such as out/silen-iso-umbriel/' \
+	  'Images land in their own out/ directory, such as out/silen-iso-niri/' \
 	  'or out/nvidia-legacy-niri/. The live root password is 2010.' \
 	  'make kernel             Build the latest stable kernel, or set VERSION' \
 	  'make bootstrap          Build the independent toolchain and base' \

@@ -1,6 +1,0 @@
-[Desktop Entry]
-Name=Umbriel
-Comment=Silen Umbriel session
-Exec=/usr/libexec/silen/wayland-session
-Type=Application
-DesktopNames=umbriel

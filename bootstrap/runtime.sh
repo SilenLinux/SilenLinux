@@ -191,8 +191,8 @@ build_dbus
 
 fetch https://github.com/shadow-maint/shadow/releases/download/4.20.4/shadow-4.20.4.tar.xz \
     639d03cd7821b4086deba50485a1b8041acbb0d1d3c33c20ebd4708e0eeb9bc7 sha256sum
-fetch https://www.sudo.ws/dist/sudo-1.9.17p2.tar.gz \
-    4a38a1ab3adb1199257edc2a7c4a2bd714665eb605b04368843b06dada2cfcfb sha256sum
+fetch https://github.com/Duncaen/OpenDoas/releases/download/v6.8.2/opendoas-6.8.2.tar.gz \
+    28dca29adec5f4336465812d9e2243f599e62a78903de71c24f0cd6fe667edac sha256sum
 
 podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
     --userns=keep-id --user "$(id -u):$(id -g)" -v "$work:/work:z" -w /work \
@@ -219,20 +219,66 @@ if [[ ! -f "$sysroot/.shadow-with-pam" ]]; then
     )
     touch "$sysroot/.shadow-with-pam"
 fi
-if [[ ! -x "$sysroot/usr/bin/sudo" ]]; then
-    tar -xf /work/sources/sudo-1.9.17p2.tar.gz -C "$scratch"
+if [[ ! -x "$sysroot/usr/bin/doas" ]]; then
+    tar -xf /work/sources/opendoas-6.8.2.tar.gz -C "$scratch"
     (
-        cd "$scratch/sudo-1.9.17p2"
-        ./configure --prefix=/usr --sbindir=/usr/bin --libdir=/usr/lib --sysconfdir=/etc \
-            --host="$target" --without-pam --without-selinux --without-ldap \
-            --without-sssd --without-sendmail --disable-log-server --disable-nls \
-            --with-sudoers-uid=0 --with-sudoers-gid=0 \
-            --with-secure-path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-            --with-editor=/usr/bin/vim
-        make -j"$jobs"
-        make DESTDIR="$sysroot" install_uid="$(id -u)" install_gid="$(id -g)" install
+        cd "$scratch/opendoas-6.8.2"
+        sed -i 's/if (rule->cmd) {$/if (1) {/' doas.c
+        CC="$target-gcc" CFLAGS='-O2 -g0' ./configure --prefix=/usr --sysconfdir=/etc \
+            --pamdir=/etc/pam.d --with-pam --with-timestamp
+        sed -i 's/^[[:space:]]*chown /: /' GNUmakefile
+        make -j"$jobs" CC="$target-gcc"
+        make DESTDIR="$sysroot" install
     )
 fi
+chmod 4755 "$sysroot/usr/bin/doas"
+rm -rf -- "$sysroot/usr/libexec/sudo" "$sysroot/usr/share/doc/sudo" "$sysroot/etc/sudoers.d" \
+    "$sysroot/var/lib/sudo" "$sysroot/run/sudo"
+rm -f -- "$sysroot/usr/bin/"{sudoedit,sudoreplay,visudo,cvtsudoers} \
+    "$sysroot/etc/"{sudoers,sudoers.dist,sudo.conf} "$sysroot/usr/include/sudo_plugin.h" \
+    "$sysroot/usr/share/man/man1/cvtsudoers.1" \
+    "$sysroot/usr/share/man/man5/"{sudo,sudoers,sudo_plugin,sudoers_timestamp,sudo.conf}.5 \
+    "$sysroot/usr/share/man/man8/"{sudo,sudoedit,sudoreplay,visudo,sudo_sendlog}.8
+rm -f -- "$sysroot/etc/doas.conf"
+cat > "$sysroot/etc/doas.conf" <<'EOF'
+permit persist :silen-admin
+permit nopass root
+EOF
+chmod 0440 "$sysroot/etc/doas.conf"
+install -d "$sysroot/etc/pam.d" "$sysroot/usr/lib/tmpfiles.d"
+cat > "$sysroot/etc/pam.d/doas" <<'EOF'
+auth required pam_unix.so
+account required pam_unix.so
+password required pam_unix.so
+session required pam_unix.so
+EOF
+printf '%s\n' 'z /usr/bin/doas 4755 root root -' > "$sysroot/usr/lib/tmpfiles.d/doas.conf"
+cat > "$sysroot/usr/bin/sudo" <<'EOF'
+#!/bin/sh
+set -eu
+noninteractive=0
+user=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -n) noninteractive=1; shift ;;
+        -u)
+            [ $# -ge 2 ] || { printf 'sudo: -u needs a user\n' >&2; exit 1; }
+            user=$2
+            shift 2
+            ;;
+        -u*) user=${1#-u}; shift ;;
+        -i|-s|-H|-E) shift ;;
+        --) shift; break ;;
+        -*) printf 'sudo: unsupported option %s\n' "$1" >&2; exit 1 ;;
+        *) break ;;
+    esac
+done
+[ $# -gt 0 ] || { printf 'sudo: a command is required\n' >&2; exit 1; }
+if [ -n "$user" ]; then set -- -u "$user" "$@"; fi
+if [ "$noninteractive" -eq 1 ]; then set -- -n "$@"; fi
+exec /usr/bin/doas "$@"
+EOF
+chmod 755 "$sysroot/usr/bin/sudo"
 "$sysroot/lib64/ld-linux-x86-64.so.2" --inhibit-cache --library-path "$sysroot/usr/lib" \
     --list "$sysroot/usr/bin/login" | grep 'libpam.so.0'
 rm -rf -- "$scratch"
@@ -278,6 +324,7 @@ for spec in bin:usr/bin sbin:usr/bin lib:usr/lib lib64:usr/lib usr/sbin:bin usr/
     ln -sfn "${spec#*:}" "$runtime/root/${spec%%:*}"
 done
 printf 'silen-independent1\n' > "$runtime/root/etc/spk/root"
+chmod 0644 "$runtime/root/etc/spk/root"
 printf 'root:x:0:0:root:/root:/usr/bin/bash\nsilen:x:1000:1000:Silen:/home/silen:/usr/bin/bash\n' > "$runtime/root/etc/passwd"
 printf 'root:x:0:\ntty:x:5:\nsilen:x:1000:\n' > "$runtime/root/etc/group"
 printf 'root:!:0:0:99999:7:::\nsilen:!:0:0:99999:7:::\n' > "$runtime/root/etc/shadow"

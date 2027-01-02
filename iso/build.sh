@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022
 
 project="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 out="$project/out"
@@ -8,66 +9,115 @@ root="$out/rootfs"
 image="${SILEN_DEV_IMAGE:-localhost/silen-dev:trixie}"
 jobs="${JOBS:-$(nproc)}"
 die() { printf 'iso: %s\n' "$*" >&2; exit 1; }
-secure_path_line='Defaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"'
-stage_sudo_policy() {
-    local sudoers="$1/etc/sudoers" dropin="$1/etc/sudoers.d/10-silen-live" count
-    [[ -f $1/usr/bin/sudo && ! -L $1/usr/bin/sudo ]] ||
-        die "the independent root does not contain sudo"
-    [[ -f $sudoers ]] || die "the independent root does not contain sudoers"
-    # The file is mode 0440 after the first pass. The owner cannot open it
-    # for writing until the user write bit is restored.
-    chmod u+w "$sudoers"
-    if grep -q '^Defaults secure_path=' "$sudoers"; then
-        grep -qxF "$secure_path_line" "$sudoers" ||
-            die "sudoers secure_path is not the Silen path"
-    else
-        printf '%s\n%s\n' "$secure_path_line" "$(cat "$sudoers")" > "$sudoers.new"
-        mv -T "$sudoers.new" "$sudoers"
-        chmod u+w "$sudoers"
-    fi
-    count="$(grep -c '^Defaults secure_path=' "$sudoers")"
-    [[ $count == 1 ]] || die "sudoers secure_path must appear once"
-    if ! grep -Eq '^[@#]includedir /etc/sudoers.d$' "$sudoers"; then
-        printf '%s\n' '@includedir /etc/sudoers.d' >> "$sudoers"
-    fi
-    if ! grep -q '^root ALL=' "$sudoers"; then
-        printf '%s\n' 'root ALL=(ALL:ALL) ALL' >> "$sudoers"
-    fi
-    install -d -m 0750 "$1/etc/sudoers.d"
-    chmod u+w "$1/etc/sudoers.d"
-    rm -f "$1/etc/sudoers.d"/10-silen-admin "$dropin"
-    printf '%s\n' 'silen ALL=(ALL) NOPASSWD: ALL' > "$dropin"
-    chmod 0440 "$sudoers" "$dropin"
-    chmod 0750 "$1/etc/sudoers.d"
-    if grep -Rqs '^Defaults secure_path=' "$1/etc/sudoers.d"; then
-        die "sudoers.d repeats secure_path"
-    fi
-    install -d -m 0755 "$1/usr/local/bin" "$1/usr/local/sbin"
+stage_auth_policy() {
+    local conf="$1/etc/doas.conf"
+    [[ -u $1/usr/bin/doas && ! -L $1/usr/bin/doas ]] ||
+        die "the independent root does not contain doas"
+    [[ -x $1/usr/bin/sudo ]] || die "the independent root does not contain the sudo compatibility command"
+    install -d -m 0755 "$1/etc" "$1/usr/local/bin" "$1/usr/local/sbin"
+    rm -f "$conf"
+    cat > "$conf" <<'EOF'
+permit nopass silen
+permit nopass root
+EOF
+    chmod 0440 "$conf"
     if [[ -x $1/usr/bin/vim && ! -e $1/usr/bin/vi ]]; then
         ln -s vim "$1/usr/bin/vi"
     fi
-    chmod 4755 "$1/usr/bin/sudo"
+    chmod 4755 "$1/usr/bin/doas"
+    # su and chpasswd include system-auth; unknown services stay denied.
+    install -d -m 0755 "$1/etc/pam.d"
+    printf '%s\n' 'auth required pam_unix.so' 'account required pam_unix.so' \
+        'password required pam_unix.so sha512 shadow' 'session required pam_unix.so' \
+        > "$1/etc/pam.d/system-auth"
+    printf '%s required pam_deny.so\n' auth account password session > "$1/etc/pam.d/other"
+    chmod 0644 "$1/etc/pam.d/system-auth" "$1/etc/pam.d/other"
+    install -Dm644 "$project/config/fuse.conf" "$1/usr/lib/modules-load.d/fuse.conf"
+    install -Dm644 "$project/config/fuse.tmpfiles" "$1/usr/lib/tmpfiles.d/fuse.conf"
 }
 check_secure_path_dirs() {
     local root=$1 dir mode bits
     for dir in usr/local/sbin usr/local/bin usr/bin; do
         [[ -d $root/$dir && ! -L $root/$dir ]] || die "$dir is not a real directory"
-        mode="$(stat -c '%a' "$root/$dir")"
+        mode="$(python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o7777, "o"))' "$root/$dir")"
         [[ $mode == 755 ]] || die "$dir mode is $mode"
     done
     for dir in bin sbin usr/sbin; do
         [[ -L $root/$dir ]] || die "$dir is not the merged /usr symlink"
     done
     for dir in usr/local/sbin usr/local/bin usr/sbin usr/bin sbin bin; do
-        mode="$(stat -L -c '%a' "$root/$dir")"
+        mode="$(python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o7777, "o"))' "$root/$dir")"
         bits="${mode: -3}"
         [[ $((8#${bits:1:1} & 2)) -eq 0 && $((8#${bits:2:1} & 2)) -eq 0 ]] ||
             die "$dir is writable by group or other users"
     done
 }
 hash_tree() {
-    tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner "$@" -cf - . |
-        sha256sum | cut -d' ' -f1
+    local root= exclude
+    local -a excludes=()
+    while (($#)); do
+        case $1 in
+            -C)
+                root=$2
+                shift 2
+                ;;
+            --exclude=*)
+                exclude=${1#--exclude=}
+                exclude=${exclude#./}
+                exclude=${exclude%/}
+                excludes+=("$exclude")
+                shift
+                ;;
+            *)
+                die "unsupported tree hash option: $1"
+                ;;
+        esac
+    done
+    [[ -n $root ]] || die "tree hash needs a root directory"
+    python3 - "$root" "${excludes[@]}" <<'PY'
+import hashlib
+import os
+import stat
+import sys
+
+root = sys.argv[1]
+excludes = set(sys.argv[2:])
+digest = hashlib.sha256()
+
+def skipped(path):
+    return any(path == item or path.startswith(item + "/") for item in excludes)
+
+def walk(rel):
+    base = os.path.join(root, rel) if rel else root
+    for name in sorted(os.listdir(base)):
+        path = f"{rel}/{name}" if rel else name
+        if skipped(path):
+            continue
+        full = os.path.join(base, name)
+        info = os.lstat(full)
+        mode = stat.S_IMODE(info.st_mode)
+        if stat.S_ISLNK(info.st_mode):
+            digest.update(f"L\0{path}\0{mode:o}\0".encode())
+            digest.update(os.readlink(full).encode("utf-8", "surrogateescape"))
+            digest.update(b"\0")
+        elif stat.S_ISDIR(info.st_mode):
+            digest.update(f"D\0{path}\0{mode:o}\0".encode())
+            walk(path)
+        elif stat.S_ISREG(info.st_mode):
+            digest.update(f"F\0{path}\0{mode:o}\0".encode())
+            with open(full, "rb") as handle:
+                while True:
+                    block = handle.read(1 << 20)
+                    if not block:
+                        break
+                    digest.update(block)
+            digest.update(b"\0")
+        else:
+            digest.update(f"O\0{path}\0{mode:o}\0".encode())
+
+walk("")
+print(digest.hexdigest())
+PY
 }
 list_package_files() {
     "$root/usr/lib/ld-linux-x86-64.so.2" --library-path "$root/usr/lib" \
@@ -122,7 +172,7 @@ stage_console_tools() {
         install -d "$build"
         tar -xf "$source" --strip-components=1 -C "$build"
         patch --directory="$build" --strip=1 < "$project/iso/kbd-xkb.patch"
-        tar -xf "$xkb_source" --strip-components=1 -C "$build" --wildcards '*/include/xkbcommon/*.h'
+        tar -xf "$xkb_source" --strip-components=1 -C "$build" '*/include/xkbcommon/*.h'
         cp -L "$scratch/root/usr/lib/libxkbcommon.so.0" "$build/"
         podman run --rm --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
             --userns=keep-id --user "$(id -u):$(id -g)" -v "$build:/build:rw,z" -w /build "$image" \
@@ -131,8 +181,8 @@ stage_console_tools() {
                     ./configure --prefix=/usr --enable-xkb --disable-vlock --disable-tests --disable-nls \
                     --without-zstd --without-zlib --without-bzip2 --without-lzma >configure.log
                 make -j"$1" -C src
-            ' _ "$jobs"
-        LD_LIBRARY_PATH="$build" "$build/src/loadkeys" --help 2>&1 | grep -- --xkb-layout >/dev/null
+                LD_LIBRARY_PATH=/build /build/src/loadkeys --help 2>&1 | grep -- --xkb-layout >/dev/null
+            ' _ "$jobs" || die "failed to build or verify loadkeys"
         install -Dm755 "$build/src/loadkeys" "$payload/usr/bin/loadkeys"
         install -Dm644 "$build/COPYING" "$payload/usr/share/licenses/kbd/COPYING"
         tar -cf "$scratch/kbd-cache.tar" -C "$payload" .
@@ -216,7 +266,7 @@ requested_edition="${2:-}"
 edition=cosmic
 wayland="$project/config/wayland"
 case "$profile" in
-    umbriel|niri|hyprland)
+    niri|hyprland)
         edition=$profile
         profile=standard
         ;;
@@ -225,7 +275,7 @@ case "$profile" in
 esac
 if [[ -n $requested_edition ]]; then
     case "$requested_edition" in
-        cosmic|umbriel|niri|hyprland) ;;
+        cosmic|niri|hyprland) ;;
         *) die "unknown desktop edition $requested_edition" ;;
     esac
     if [[ $edition != cosmic && $edition != "$requested_edition" ]]; then
@@ -284,6 +334,35 @@ done
 exec 9>"$work/lock"
 flock 9
 [[ "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || die "rootless Podman is required"
+ensure_archive() {
+    local tag=$1 digest=$2 archive=$3 package="$out/packages/$3" tmp
+    if [[ ! -e $package && ! -L $package ]]; then
+        [[ $tag != local ]] || die "stage the existing $archive in out/packages"
+        tmp="$(mktemp "$out/packages/live-XXXXXXXX")"
+        if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 -o "$tmp" \
+            "https://github.com/SilenLinux/packages/releases/download/$tag/$archive" ||
+            [[ "$(sha256sum < "$tmp")" != "$digest  -" ]]; then
+            unlink "$tmp"
+            die "failed to fetch verified package $archive"
+        fi
+        mv -nT -- "$tmp" "$package"
+        [[ ! -e $tmp ]] || unlink "$tmp"
+    fi
+    [[ -f $package && ! -L $package && "$(sha256sum < "$package")" == "$digest  -" ]] ||
+        die "invalid $archive"
+}
+
+# Pins make selected base and edition archives retrievable without adding
+# packages to any other edition. Older local-only manifest entries still work.
+declare -A archive_tags=() archive_digests=()
+while read -r tag digest archive; do
+    [[ $tag =~ ^packages-[0-9.]+$ && $digest =~ ^[0-9a-f]{64}$ &&
+       $archive =~ ^[a-z0-9][a-z0-9+_.-]+-x86_64\.spk$ ]] || die "invalid archive pin"
+    [[ ! -v archive_tags[$archive] ]] || die "duplicate archive pin for $archive"
+    archive_tags[$archive]=$tag
+    archive_digests[$archive]=$digest
+done < "$project/config/archive-pins.list"
+
 edition_packages=()
 read_manifest() {
     local list=$1 archive
@@ -304,7 +383,7 @@ read_manifest() {
         # cross-edition inheritance.
         if [[ $edition == cosmic ]]; then
             case $archive in
-                quickshell-*|qt6-*|umbriel-*|niri-*|hyprland-*|noctalia-*|yambar-*|mako-*|swaybg-*|fuzzel-*|kitty-*)
+                quickshell-*|qt6-*|niri-*|hyprland-*|noctalia-*|yambar-*|mako-*|swaybg-*|fuzzel-*|kitty-*)
                     die "non-COSMIC package $archive is not allowed in the COSMIC manifest $list"
                     ;;
             esac
@@ -314,6 +393,9 @@ read_manifest() {
                     die "COSMIC package $archive is not allowed in the $edition manifest $list"
                     ;;
             esac
+        fi
+        if [[ -v archive_tags[$archive] ]]; then
+            ensure_archive "${archive_tags[$archive]}" "${archive_digests[$archive]}" "$archive"
         fi
         [[ -f $out/packages/$archive && ! -L $out/packages/$archive ]] ||
             die "desktop package $archive from $list is missing"
@@ -332,29 +414,18 @@ fi
 read_manifest "$manifest_file"
 (("${#edition_packages[@]}")) || die "desktop package manifest $manifest_file is empty"
 read_release_packages() {
-    local list="$1" tag digest archive package tmp
+    local list="$1" tag digest archive
     while read -r tag digest archive || [[ -n "$tag$digest$archive" ]]; do
         [[ -z "$tag$digest$archive" ]] && continue
         [[ "$tag" =~ ^(packages-[0-9.]+|index-[0-9]+|local)$ && "$digest" =~ ^[0-9a-f]{64}$ &&
            "$archive" =~ ^[a-z0-9][a-z0-9+_.-]+-x86_64\.spk$ ]] || die "invalid package entry in $list"
-        package="$out/packages/$archive"
-        if [[ ! -f "$package" ]]; then
-            [[ "$tag" != local ]] || die "stage the existing $archive in out/packages"
-            tmp="$(mktemp "$out/packages/live-XXXXXXXX")"
-            if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 -o "$tmp" \
-                "https://github.com/SilenLinux/packages/releases/download/$tag/$archive" ||
-                [[ "$(sha256sum < "$tmp")" != "$digest  -" ]]; then
-                unlink "$tmp"
-                die "failed to fetch verified package $archive"
-            fi
-            mv -T -- "$tmp" "$package"
-        fi
-        [[ ! -L "$package" && "$(sha256sum < "$package")" == "$digest  -" ]] || die "invalid $archive"
-        release_packages+=("$package")
+        ensure_archive "$tag" "$digest" "$archive"
+        release_packages+=("$out/packages/$archive")
     done < "$list"
 }
 release_packages=()
 read_release_packages "$project/config/live-packages"
+read_release_packages "$project/config/compatibility.list"
 live_packages=("${release_packages[@]}")
 release_packages=()
 read_release_packages "$project/config/default-desktop.list"
@@ -370,6 +441,10 @@ while read -r digest archive || [[ -n "$digest$archive" ]]; do
     [[ -z "$digest" && -z "$archive" ]] && continue
     [[ "$digest" =~ ^[0-9a-f]{64}$ &&
        "$archive" =~ ^[a-z0-9][a-z0-9+_.-]+-x86_64\.spk$ ]] || die "invalid base package entry"
+    if [[ -v archive_tags[$archive] ]]; then
+        [[ ${archive_digests[$archive]} == "$digest" ]] || die "conflicting pin for $archive"
+        ensure_archive "${archive_tags[$archive]}" "$digest" "$archive"
+    fi
     package="$out/packages/$archive"
     [[ -f "$package" && ! -L "$package" &&
        "$(sha256sum < "$package")" == "$digest  -" ]] || die "invalid base package $archive"
@@ -384,7 +459,7 @@ if [[ "$profile" != standard ]]; then
     "$project/bootstrap/nvidia.sh" "$profile" modules "$version" "$revision"
     nvidia_packages+=("$module" "$userspace")
 fi
-log="$(mktemp "$out/logs/iso-XXXXXXXX.log")"
+log="$(mktemp "$out/logs/iso-XXXXXXXX")"; mv -- "$log" "$log.log"; log="$log.log"
 printf 'ISO build log: %s\n' "$log"
 exec > >(tee -a "$log") 2>&1
 
@@ -476,11 +551,12 @@ inputs="$( {
     hash_tree -C "$root"
     if [[ $edition != cosmic ]]; then hash_tree -C "$wayland"; fi
     sha256sum "$project/config/os-release"
-    sha256sum "$project/config/repository.toml" "$project/config/live-packages" "$project/config/base-packages.list" \
+    sha256sum "$project/config/repository.toml" "$project/config/live-packages" "$project/config/compatibility.list" "$project/config/base-packages.list" \
         "$project/config/default-desktop.list" "$project/config/mimeapps.list" "${default_packages[@]}" \
         "${live_packages[@]}" "${base_packages[@]}" "$kernel" "$wifi_firmware" "$graphics_firmware" "${nvidia_packages[@]}" "${edition_packages[@]}" "$manifest_file" \
         "$out/work/spk" "$project/iso/build.sh" "$project/iso/kbd-xkb.patch" "$project/iso/qt-runtime-notice.txt" "$project/config/fastfetch/"*
-    sha256sum "$project/installer/silen-installer-autostart.desktop"
+    sha256sum "$project/installer/silen-installer-autostart.desktop" \
+        "$project/installer/silen-tui-installer" "$project/installer/silen-tui-installer-run"
     sha256sum "$project/installer/install-system" "$project/config/installer-packages.list" "${installer_packages[@]}" \
         "$project/installer"/*.cpp "$project/installer"/*.h "$project/installer/CMakeLists.txt" \
         "$project/installer/silen-installer.desktop" "$project/installer/silen-installer-run" \
@@ -589,8 +665,22 @@ else
     mv -T "$scratch/locale.sha256" "$locale_cache.sha256"
 fi
 printf '%s\n' 'LANG=C.UTF-8' > "$scratch/root/etc/locale.conf"
-sed -i '/^session required pam_systemd.so/i session required pam_env.so envfile=/etc/locale.conf' \
-    "$scratch/root/etc/pam.d/login"
+python3 - "$scratch/root/etc/pam.d/login" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+lines = path.read_text().splitlines()
+entry = "session required pam_env.so envfile=/etc/locale.conf"
+if entry not in lines:
+    for index, line in enumerate(lines):
+        if line.startswith("session required pam_systemd.so"):
+            lines.insert(index, entry)
+            break
+    else:
+        lines.append(entry)
+path.write_text("\n".join(lines) + "\n")
+PY
 
     pack_base_library() {
         local name="$1" version="$2" soname="$3" extension="$4" license="$5" license_file="$6" url="$7"
@@ -644,7 +734,7 @@ done
 for file in chage chfn chsh gpasswd newgidmap newgrp newuidmap passwd su; do
     chmod 4755 "$scratch/root/usr/bin/$file"
 done
-chmod 4755 "$scratch/root/usr/bin/sudo"
+chmod 4755 "$scratch/root/usr/bin/doas"
 
 install -Dm755 "$out/work/spk" "$scratch/root/usr/bin/spk"
 install -d "$scratch/root/etc/systemd/system/getty.target.wants"
@@ -666,7 +756,7 @@ awk -F: -v OFS=: -v silen="$live_password" -v root="$root_password" '
     {print}
 ' "$scratch/root/etc/shadow" > "$scratch/shadow"
 install -m600 "$scratch/shadow" "$scratch/root/etc/shadow"
-stage_sudo_policy "$scratch/root"
+stage_auth_policy "$scratch/root"
 check_secure_path_dirs "$scratch/root"
 base="$out/cache/live-base.tar"
 base_key="$( {
@@ -824,6 +914,8 @@ tar -xOf "$glibc_source" "glibc-$glibc_version/localedata/SUPPORTED" |
 install -Dm755 "$project/installer/install-system" "$scratch/root/usr/libexec/silen/install-system"
 install -Dm755 "$installer_bin" "$scratch/root/usr/libexec/silen/silen-installer"
 install -Dm755 "$project/installer/silen-installer-run" "$scratch/root/usr/libexec/silen/silen-installer-run"
+install -Dm755 "$project/installer/silen-tui-installer" "$scratch/root/usr/libexec/silen/silen-tui-installer"
+install -Dm755 "$project/installer/silen-tui-installer-run" "$scratch/root/usr/libexec/silen/silen-tui-installer-run"
 install -Dm644 "$project/installer/silen-installer.desktop" "$scratch/root/usr/share/applications/silen-installer.desktop"
 if [[ $edition == cosmic ]]; then
     install -Dm644 "$project/installer/silen-installer-autostart.desktop" "$scratch/root/etc/xdg/autostart/silen-installer.desktop"
@@ -857,7 +949,15 @@ if [[ $edition == cosmic ]]; then
     favorites="$scratch/root/usr/local/share/cosmic/com.system76.CosmicAppList/v1/favorites"
     install -d "${favorites%/*}"
     cp "$scratch/root/usr/share/cosmic/com.system76.CosmicAppList/v1/favorites" "$favorites"
-    sed -i '$i\    "silen-installer",' "$favorites"
+    python3 - "$favorites" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+if '"silen-installer"' not in text:
+    path.write_text(text + '    "silen-installer",\n')
+PY
     # The packaged default points at images this tree does not ship.
     for scheme in com.system76.CosmicBackground com.system76.CosmicBackground.Dark com.system76.CosmicBackground.Light; do
         override="$scratch/root/usr/local/share/cosmic/$scheme/v1"
@@ -893,14 +993,6 @@ else
     install -Dm644 "$wayland/at-spi-dbus-bus.service" "$scratch/root/etc/systemd/user/at-spi-dbus-bus.service"
     install -Dm755 "$wayland/screenshot" "$scratch/root/usr/libexec/silen/screenshot"
     case $edition in
-        umbriel)
-            desktop=umbriel
-            session_bin=umbriel
-            install -Dm644 "$wayland/noctalia.toml" "$scratch/root/etc/xdg/noctalia/config.toml"
-            install -Dm644 "$wayland/umbriel.toml" "$scratch/root/etc/xdg/umbriel/config.toml"
-            install -Dm644 "$wayland/greeter/umbriel.toml" "$scratch/root/usr/share/silen/greeter/umbriel.toml"
-            install -Dm644 "$wayland/sessions/umbriel.desktop" "$scratch/root/usr/share/silen/sessions/umbriel.desktop"
-            ;;
         niri)
             desktop=niri
             session_bin=niri
@@ -921,28 +1013,8 @@ else
             install -Dm644 "$wayland/yambar.yml" "$scratch/root/etc/xdg/yambar/config.yml"
             install -Dm644 "$wayland/fresh/hyprland.lua" "$scratch/root/usr/share/silen/hyprland/fresh/hyprland.lua"
             install -Dm755 "$wayland/apply-hyprland-config" "$scratch/root/usr/libexec/silen/apply-hyprland-config"
-            install -Dm644 "$wayland/upstream.pins" "$scratch/root/usr/share/silen/hyprland/upstream.pins"
             install -d -m 0755 "$scratch/root/etc/silen"
-            if [[ -f $wayland/end-4/READY ]]; then
-                [[ -d $wayland/end-4/config/hypr && -d $wayland/end-4/config/quickshell/ii &&
-                    -f $wayland/end-4/config/quickshell/ii/modules/common/widgets/shapes/material-shapes.js ]] ||
-                    die "end-4 payload is incomplete"
-                if find "$wayland/end-4" -type l | grep -q .; then
-                    die "end-4 payload contains symlinks"
-                fi
-                install -d "$scratch/root/usr/share/silen/hyprland/end-4"
-                cp -a "$wayland/end-4/." "$scratch/root/usr/share/silen/hyprland/end-4/"
-                cat >> "$scratch/root/etc/tmpfiles.d/silen-home.conf" <<'HOMEFILES'
-C /home/silen/.config - silen silen - /usr/share/silen/hyprland/end-4/config
-C /home/silen/.local - silen silen - /usr/share/silen/hyprland/end-4/local
-d /home/silen/.local/state/quickshell/user/generated 0755 silen silen -
-Z /home/silen/.local - silen silen -
-Z /home/silen/.config - silen silen -
-HOMEFILES
-                printf '%s\n' end4 > "$scratch/root/etc/silen/desktop-config"
-            else
-                printf '%s\n' fresh > "$scratch/root/etc/silen/desktop-config"
-            fi
+            printf '%s\n' fresh > "$scratch/root/etc/silen/desktop-config"
             chmod 0644 "$scratch/root/etc/silen/desktop-config"
             ;;
         *) die "unknown Wayland edition $edition" ;;
@@ -968,7 +1040,7 @@ case $edition in
     hyprland)
         install -Dm644 "$wayland/hyprland.desktop" "$scratch/root/usr/share/wayland-sessions/hyprland.desktop"
         ;;
-    niri|umbriel)
+    niri)
         install -Dm644 "$wayland/sessions/$edition.desktop" \
             "$scratch/root/usr/share/wayland-sessions/$edition.desktop"
         ;;
@@ -982,9 +1054,6 @@ if (("${#edition_packages[@]}")); then
     else
         programs=(kitty fuzzel wl-copy wl-paste quickshell qs)
         case $edition in
-            umbriel)
-                programs+=(umbriel start-umbriel noctalia brightnessctl)
-                ;;
             niri)
                 programs+=(niri xwayland-satellite yambar swaybg mako)
                 ;;
@@ -997,6 +1066,10 @@ if (("${#edition_packages[@]}")); then
     fi
     for program in "${programs[@]}" Xwayland firefox flatpak spk pipewire wireplumber wpctl pactl pw-play pw-record aplay arecord alsaucm getfacl; do
         [[ -x "$scratch/root/usr/bin/$program" ]] || die "desktop packages are missing $program"
+    done
+    for file in libnspr4.so libnss3.so libnssutil3.so libsmime3.so libcups.so.2 libfuse.so.2 \
+        libfuse3.so.4 spa-0.2/bluez5/libspa-bluez5.so; do
+        [[ -s "$scratch/root/usr/lib/$file" ]] || die "compatibility packages are missing $file"
     done
     for file in usr/lib/udev/rules.d/70-uaccess.rules usr/lib/udev/rules.d/73-seat-late.rules \
         usr/lib/systemd/user/sockets.target.wants/pipewire.socket \
@@ -1022,10 +1095,24 @@ if (("${#edition_packages[@]}")); then
         cp -a "$scratch/root/usr/share/$panel/v1" "$defaults/"
         wings="$defaults/v1/plugins_wings"
         if [[ ! -x "$scratch/root/usr/libexec/bluetooth/bluetoothd" && ! -x "$scratch/root/usr/lib/bluetooth/bluetoothd" ]]; then
-            sed -i 's/"com.system76.CosmicAppletBluetooth", *//g' "$wings"
+            python3 - "$wings" 'com.system76.CosmicAppletBluetooth' <<'PY'
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1])
+path.write_text(re.sub(r'"' + re.escape(sys.argv[2]) + r'", *', "", path.read_text()))
+PY
         fi
         if [[ ! -x "$scratch/root/usr/libexec/upowerd" ]]; then
-            sed -i 's/"com.system76.CosmicAppletBattery", *//g' "$wings"
+            python3 - "$wings" 'com.system76.CosmicAppletBattery' <<'PY'
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1])
+path.write_text(re.sub(r'"' + re.escape(sys.argv[2]) + r'", *', "", path.read_text()))
+PY
         fi
     fi
     XDG_DATA_DIRS="$scratch/root/usr/share" update-mime-database "$scratch/root/usr/share/mime"
@@ -1044,8 +1131,23 @@ if (("${#edition_packages[@]}")); then
     # Without polkit, restrict NetworkManager calls on the system bus to root and the live user.
     policy="$scratch/root/usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf"
     [[ $(grep -c '<policy context="default">' "$policy") == 1 ]] || die "unexpected NetworkManager policy"
-    sed -i 's/<policy context="default">/<policy user="silen">/' "$policy"
-    sed -i '/^\[main\]$/a auth-polkit=false' "$scratch/root/etc/NetworkManager/NetworkManager.conf"
+    python3 - "$policy" "$scratch/root/etc/NetworkManager/NetworkManager.conf" <<'PY'
+from pathlib import Path
+import sys
+
+policy = Path(sys.argv[1])
+policy.write_text(policy.read_text().replace('<policy context="default">', '<policy user="silen">'))
+config = Path(sys.argv[2])
+lines = config.read_text().splitlines()
+if "auth-polkit=false" not in lines:
+    for index, line in enumerate(lines):
+        if line.strip() == "[main]":
+            lines.insert(index + 1, "auth-polkit=false")
+            break
+    else:
+        lines.extend(["[main]", "auth-polkit=false"])
+config.write_text("\n".join(lines) + "\n")
+PY
     install -d "$scratch/root/etc/sysusers.d"
     printf 'render:x:989:silen\n' >> "$scratch/root/etc/group"
     printf 'SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="render", MODE="0660"\n' \
@@ -1191,16 +1293,15 @@ UNIT
         --install "$nvidia_initramfs_files")
     kernel_args+=' rd.driver.blacklist=nouveau modprobe.blacklist=nouveau'
 fi
-stage_sudo_policy "$scratch/root"
+stage_auth_policy "$scratch/root"
 check_secure_path_dirs "$scratch/root"
-# The image check drops capabilities, which blocks sudo's setuid. This
-# separate command keeps setuid so secure_path is tested as the live user.
+# The image check drops capabilities, which blocks doas setuid. This
+# separate command keeps setuid so the reset PATH is tested as the live user.
 podman run --rm --pull=never --network none --user 1000:1000 \
     --rootfs "$scratch/root:O" \
     /usr/bin/bash -c 'set -euo pipefail
-        env PATH=/nowhere /usr/bin/sudo -n spk --version >/dev/null
-        env PATH=/nowhere /usr/bin/sudo -n -l >/dev/null
-        env PATH=/nowhere /usr/bin/sudo -n -l spk >/dev/null'
+        env PATH=/nowhere /usr/bin/doas -n spk --version >/dev/null
+        env PATH=/nowhere /usr/bin/sudo -n spk --version >/dev/null'
 podman run --rm -i --pull=never --network none --cap-drop=ALL --security-opt no-new-privileges \
     -v "$scratch/root/usr/lib/modules:/usr/lib/modules:rw,z" --rootfs "$scratch/root:O" \
     /usr/bin/bash -s -- "$release" "$profile" "$edition" <<'CHECK'
@@ -1209,10 +1310,10 @@ release="$1"
 test -s /usr/lib/locale/C.utf8/LC_CTYPE
 test -x /usr/bin/vi
 vi --version >/dev/null
-visudo -c
-test "$(grep -c '^Defaults secure_path=' /etc/sudoers)" = 1
-if grep -Rqs '^Defaults secure_path=' /etc/sudoers.d; then exit 1; fi
-grep -qxF 'silen ALL=(ALL) NOPASSWD: ALL' /etc/sudoers.d/10-silen-live
+doas -C /etc/doas.conf
+grep -qxF 'permit nopass silen' /etc/doas.conf
+grep -qxF 'permit nopass root' /etc/doas.conf
+test "$(stat -c %a /usr/bin/doas)" = 4755
 for dir in /usr/local/sbin /usr/local/bin /usr/bin; do
     test -d "$dir" && test ! -L "$dir"
     test "$(stat -c %a "$dir")" = 755
@@ -1239,7 +1340,14 @@ done
 test -x /usr/bin/systemctl
 test -x /usr/bin/loginctl
 /usr/bin/spk --version
-for file in /usr/libexec/silen/silen-{installer,welcome} /usr/lib/silen/qt6/plugins/platforms/libqwayland* \
+for file in /usr/libexec/silen/silen-{installer,welcome}; do
+    test -x "$file"
+done
+test -x /usr/libexec/silen/silen-tui-installer
+test -x /usr/libexec/silen/silen-tui-installer-run
+test -s /usr/share/applications/silen-installer.desktop
+for file in /usr/libexec/silen/silen-{installer,welcome} \
+        /usr/lib/silen/qt6/plugins/platforms/libqwayland* \
         /usr/lib/silen/qt6/plugins/wayland-{shell-integration,graphics-integration-client}/*.so; do
     linked=$(LD_LIBRARY_PATH=/usr/lib/silen/qt6/lib /usr/lib/ld-linux-x86-64.so.2 --list "$file")
     if grep 'libQt6' <<<"$linked" | grep -qv '=> /usr/lib/silen/qt6/lib/'; then
@@ -1326,34 +1434,6 @@ else
     fi
     test -s /usr/share/libinput/50-system-system76.quirks
     case $3 in
-        umbriel)
-            test "$desktop" = umbriel
-            libraries+=(/usr/bin/{umbriel,start-umbriel,noctalia,brightnessctl})
-            test -x /usr/bin/umbriel
-            test -x /usr/bin/start-umbriel
-            test -x /usr/bin/noctalia
-            test -s /etc/xdg/umbriel/config.toml
-            umbriel config validate -c /etc/xdg/umbriel/config.toml
-            umbriel config validate -c /usr/share/silen/greeter/umbriel.toml
-            grep -q 'exec /usr/bin/start-umbriel' /usr/libexec/silen/wayland-session
-            grep -q 'Exec=/usr/libexec/silen/wayland-session' /usr/share/wayland-sessions/umbriel.desktop
-            grep -q 'autostart = \["/usr/libexec/silen/start-desktop", "/usr/bin/noctalia"\]' /etc/xdg/umbriel/config.toml
-            grep -q 'spawn /usr/bin/noctalia msg panel-toggle launcher' /etc/xdg/umbriel/config.toml
-            grep -q 'spawn /usr/bin/noctalia msg panel-toggle session' /etc/xdg/umbriel/config.toml
-            grep -q 'spawn wpctl set-volume' /etc/xdg/umbriel/config.toml
-            grep -q 'spawn brightnessctl' /etc/xdg/umbriel/config.toml
-            test ! -e /usr/share/silen/niri/config.kdl
-            test ! -e /etc/xdg/yambar/config.yml
-            test ! -e /usr/share/silen/greeter/niri.kdl
-            test ! -e /etc/xdg/xdg-desktop-portal/niri-portals.conf
-            test ! -e /usr/libexec/silen/hyprland-session
-            test ! -e /usr/share/hypr/hyprland.lua
-            test -s /etc/xdg/noctalia/config.toml
-            test -s /usr/share/noctalia/assets/translations/en.json
-            test -x /usr/libexec/noctalia/noctalia-pam-helper
-            test ! -e /etc/xdg/quickshell/noctalia-shell
-            grep -q '/usr/share/backgrounds/silen/silenlinux.png' /etc/xdg/noctalia/config.toml
-            ;;
         niri)
             test "$desktop" = niri
             libraries+=(/usr/bin/{niri,xwayland-satellite,yambar,mako,swaybg})
@@ -1382,28 +1462,9 @@ else
             test -s /usr/share/silen/hyprland/fresh/hyprland.lua
             grep -q 'local menu = "fuzzel"' /usr/share/silen/hyprland/fresh/hyprland.lua
             grep -q 'local terminal = "kitty"' /usr/share/silen/hyprland/fresh/hyprland.lua
-            grep -qx fresh /etc/silen/desktop-config || grep -qx end4 /etc/silen/desktop-config
-            if [[ $(tr -d '[:space:]' < /etc/silen/desktop-config) == end4 ]]; then
-                test -f /usr/share/silen/hyprland/end-4/READY
-                test -d /usr/share/silen/hyprland/end-4/config/quickshell/ii
-                test -s /usr/share/silen/hyprland/end-4/config/quickshell/ii/shell.qml
-                test -s /usr/share/silen/hyprland/end-4/config/quickshell/ii/modules/common/widgets/shapes/material-shapes.js
-                test -s /usr/share/silen/hyprland/end-4/config/quickshell/ii/assets/images/default_wallpaper.png
-                test -x /usr/share/silen/hyprland/end-4/config/quickshell/ii/scripts/colors/switchwall.sh
-                test -s /usr/share/silen/hyprland/end-4/config/hypr/hyprland/keybinds.lua
-                test -s /usr/share/silen/hyprland/end-4/local/share/icons/illogical-impulse.svg
-                grep -q 'ILLOGICAL_IMPULSE_VIRTUAL_ENV", "/usr/lib/silen/end4-venv"' /usr/share/silen/hyprland/end-4/config/hypr/hyprland/env.lua
-                test -s /usr/share/silen/hyprland/end-4/config/illogical-impulse/config.json
-                grep -q 'hyprland-session --ready end4' /usr/share/silen/hyprland/end-4/config/hypr/hyprland/execs.lua
-                test -x /usr/lib/silen/end4-venv/bin/python3
-                test -s /usr/lib/qt6/qml/org/kde/kirigami/org.kde.kirigami.qmltypes || test -d /usr/lib/qt6/qml/org/kde/kirigami
-                test -d /usr/lib/qt6/qml/Quickshell/Services/Polkit
-                test -d /usr/lib/qt6/qml/Quickshell/Services/Pipewire
-                grep -q '_Screencopy' /usr/lib/qt6/qml/Quickshell/Wayland/qmldir
-                grep -q 'ScreencopyView' /usr/lib/qt6/qml/Quickshell/Wayland/_Screencopy/quickshell-wayland-screencopy.qmltypes
-            else
-                test ! -d /usr/share/silen/hyprland/end-4/config/quickshell/ii
-            fi
+            grep -qx fresh /etc/silen/desktop-config
+            test ! -e /usr/share/silen/hyprland/end-4
+            test ! -e /usr/lib/silen/end4-venv
             test ! -e /etc/xdg/umbriel/config.toml
             test ! -e /usr/share/silen/greeter/umbriel.toml
             test ! -e /usr/share/silen/umbriel/config.kdl
@@ -1439,7 +1500,7 @@ else
     libraries+=(/usr/lib/lib*vidia*.so.* /usr/lib/gbm/nvidia-drm_gbm.so /usr/bin/nvidia-{modprobe,smi})
 fi
 for file in "${libraries[@]}"; do
-    # Launchers such as start-umbriel and noctalia are shell scripts, not ELF.
+    # Some launchers are shell scripts, not ELF.
     if [[ $(head -c 4 -- "$file" 2>/dev/null) == $'\x7fELF' ]]; then
         /usr/lib/ld-linux-x86-64.so.2 --list "$file" >/dev/null
     else

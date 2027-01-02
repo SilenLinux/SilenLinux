@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022
 
 project="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 out="$project/out"
@@ -16,7 +17,7 @@ for dir in "$work/sources" "$out/logs" "$out/packages"; do
     [[ "$(realpath -m -- "$dir")" == "$dir" ]] || die "unsafe directory $dir"
     mkdir -p -- "$dir"
 done
-log="$(mktemp "$out/logs/kernel-XXXXXXXX.log")"
+log="$(mktemp "$out/logs/kernel-XXXXXXXX")"; mv -- "$log" "$log.log"; log="$log.log"
 printf 'Kernel build log: %s\n' "$log"
 exec > >(tee -a "$log") 2>&1
 
@@ -108,7 +109,7 @@ download "$url/$archive.sign" "$work/sources/$archive.sign"
 build="$work/build-$version"
 if [[ ! -d "$build/linux-$version" ]]; then
     old_parent="$(for candidate in "$work"/build-"$version"-*/linux-"$version"; do
-        [[ -d "$candidate" ]] && stat -c '%Y %n' "${candidate%/linux-$version}"
+        [[ -d "$candidate" ]] && python3 -c 'import os,sys; print(int(os.stat(sys.argv[1]).st_mtime), sys.argv[1])' "${candidate%/linux-$version}"
     done | sort -nr | head -n1 | cut -d' ' -f2-)"
     if [[ -n "$old_parent" && ! -e "$build" ]]; then
         mv -T -- "$old_parent" "$build"

@@ -1,0 +1,911 @@
+#!/usr/bin/bash
+set -uo pipefail
+
+orig_lc_all=${LC_ALL:-}
+orig_lc_messages=${LC_MESSAGES:-}
+orig_lc_time=${LC_TIME:-}
+orig_lang=${LANG:-}
+export LC_ALL=C
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+
+tui_root=${SILEN_TUI_ROOT:-}
+helper=${SILEN_INSTALLER_HELPER:-/usr/libexec/silen/install-system}
+work=
+
+die() {
+    printf 'silen-tui-installer: %s\n' "$*" >&2
+    exit 1
+}
+
+cleanup() {
+    [[ -z $work ]] || rm -rf -- "$work"
+}
+
+wt() {
+    whiptail --backtitle "Silen Linux Installer" "$@"
+}
+
+live_shell() {
+    if [[ -t 0 && -t 1 ]]; then
+        printf '\nType exit to return to the desktop.\n'
+        exec /usr/bin/bash -i
+    fi
+    exit 0
+}
+
+confirm_cancel() {
+    if wt --yesno "Cancel installation and open the live shell?" 10 64; then
+        live_shell
+    fi
+}
+
+list_contains() {
+    local needle=$1 item
+    shift
+    for item in "$@"; do
+        [[ $item == "$needle" ]] && return 0
+    done
+    return 1
+}
+
+default_from_env() {
+    local value
+    for value in "$orig_lc_all" "$orig_lc_messages" "$orig_lang"; do
+        if [[ -n $value ]] && list_contains "$value" "${locale_ids[@]}"; then
+            printf '%s' "$value"
+            return
+        fi
+    done
+    printf 'C.UTF-8'
+}
+
+default_formats() {
+    local value
+    for value in "$orig_lc_all" "$orig_lc_time" "$orig_lang"; do
+        if [[ -n $value ]] && list_contains "$value" "${locale_ids[@]}"; then
+            printf '%s' "$value"
+            return
+        fi
+    done
+    printf 'C.UTF-8'
+}
+
+load_locales() {
+    local file="$tui_root/usr/share/silen/installer-locales"
+    [[ -r $file ]] || die "language list is missing: $file"
+    mapfile -t locale_ids < <({
+        printf 'C.UTF-8\n'
+        awk -F'\t' 'NF >= 2 { print $1 }' "$file"
+    } | sort -u)
+}
+
+default_timezone() {
+    local target
+    target=$(readlink -f "$tui_root/etc/localtime" 2>/dev/null || true)
+    target=${target#*/zoneinfo/}
+    if [[ $target != "$tui_root/etc/localtime" ]] && list_contains "$target" "${timezone_ids[@]}"; then
+        printf '%s' "$target"
+        return
+    fi
+    local name value
+    for name in TZ; do
+        value=${!name:-}
+        if [[ -n $value ]] && list_contains "$value" "${timezone_ids[@]}"; then
+            printf '%s' "$value"
+            return
+        fi
+    done
+    printf 'UTC'
+}
+
+load_timezones() {
+    local zone="$tui_root/usr/share/zoneinfo"
+    local table="$zone/zone.tab"
+    [[ -r $table ]] || table="$zone/zone1970.tab"
+    [[ -r $table ]] || die "timezone list is missing under $zone"
+    local countries="$zone/iso3166.tab"
+    local lines line id label
+    if [[ -r $countries ]]; then
+        mapfile -t lines < <({
+            printf 'UTC\tUTC\n'
+            awk -F'\t' '
+                NR == FNR {
+                    if ($1 !~ /^#/ && NF >= 2) country[$1] = $2
+                    next
+                }
+                $1 !~ /^#/ && NF >= 3 {
+                    n = split($3, part, "/")
+                    city = part[n]
+                    gsub(/_/, " ", city)
+                    name = ($1 in country) ? country[$1] : $1
+                    print $3 "\t" city ", " name
+                }
+            ' "$countries" "$table"
+        } | sort -t $'\t' -k2,2 -f)
+    else
+        mapfile -t lines < <({
+            printf 'UTC\tUTC\n'
+            awk -F'\t' '
+                $1 !~ /^#/ && NF >= 3 {
+                    n = split($3, part, "/")
+                    city = part[n]
+                    gsub(/_/, " ", city)
+                    print $3 "\t" city ", " $1
+                }
+            ' "$table"
+        } | sort -t $'\t' -k2,2 -f)
+    fi
+    timezone_ids=()
+    timezone_items=()
+    for line in "${lines[@]}"; do
+        id=${line%%$'\t'*}
+        label=${line#*$'\t'}
+        [[ -n $id ]] || continue
+        timezone_ids+=("$id")
+        timezone_items+=("$id" "$label")
+    done
+    ((${#timezone_ids[@]})) || die "timezone list is empty"
+}
+
+xml_text() {
+    local text=$1
+    shopt -u patsub_replacement 2>/dev/null || true
+    text=${text//&amp;/&}
+    text=${text//&lt;/<}
+    text=${text//&gt;/>}
+    text=${text//&quot;/\"}
+    text=${text//&apos;/$'\''}
+    printf '%s' "$text"
+}
+
+load_keyboards() {
+    local rules="$tui_root/usr/share/xkeyboard-config-2/rules/evdev.xml"
+    [[ -r $rules ]] || rules="$tui_root/usr/share/X11/xkb/rules/evdev.xml"
+    [[ -r $rules ]] || die "keyboard layout list is missing"
+    xkb_rules=$rules
+    local lines line id label
+    mapfile -t lines < <(awk '
+        function value(line, tag,    s) {
+            s = line
+            sub("^[[:space:]]*<" tag ">", "", s)
+            sub("</" tag ">[[:space:]]*$", "", s)
+            return s
+        }
+        function trim(s) {
+            sub(/^[[:space:]]+/, "", s)
+            sub(/[[:space:]]+$/, "", s)
+            return s
+        }
+        {
+            line = trim($0)
+            if (line == "<layout>") {
+                in_layout = 1
+                in_variant = 0
+                name = ""
+                description = ""
+                next
+            }
+            if (line == "</layout>") {
+                if (in_layout && name != "")
+                    print name "\t" (description != "" ? description : name)
+                in_layout = 0
+                in_variant = 0
+                next
+            }
+            if (!in_layout)
+                next
+            if (line == "<variant>") {
+                in_variant = 1
+                next
+            }
+            if (line == "</variant>") {
+                in_variant = 0
+                next
+            }
+            if (in_variant)
+                next
+            if (line ~ /^<name>.*<\/name>$/) {
+                name = value(line, "name")
+            } else if (line ~ /^<description>.*<\/description>$/) {
+                description = value(line, "description")
+            }
+        }
+    ' "$rules" | while IFS=$'\t' read -r id desc; do
+        [[ -n $id ]] || continue
+        desc=$(xml_text "$desc")
+        printf '%s\t%s (%s)\n' "$id" "$desc" "$id"
+    done | sort -t $'\t' -k2,2 -f)
+    keyboard_ids=()
+    keyboard_items=()
+    for line in "${lines[@]}"; do
+        id=${line%%$'\t'*}
+        label=${line#*$'\t'}
+        [[ -n $id ]] || continue
+        keyboard_ids+=("$id")
+        keyboard_items+=("$id" "$label")
+    done
+    ((${#keyboard_ids[@]})) || die "keyboard layout list is empty"
+}
+
+load_variants() {
+    local layout=$1
+    local lines line id label
+    mapfile -t lines < <(awk -v layout="$layout" '
+        function value(line, tag,    s) {
+            s = line
+            sub("^[[:space:]]*<" tag ">", "", s)
+            sub("</" tag ">[[:space:]]*$", "", s)
+            return s
+        }
+        function trim(s) {
+            sub(/^[[:space:]]+/, "", s)
+            sub(/[[:space:]]+$/, "", s)
+            return s
+        }
+        {
+            line = trim($0)
+            if (line == "<layout>") {
+                in_layout = 1
+                in_variant = 0
+                name = ""
+                next
+            }
+            if (line == "</layout>") {
+                in_layout = 0
+                in_variant = 0
+                next
+            }
+            if (!in_layout)
+                next
+            if (line ~ /^<name>.*<\/name>$/ && !in_variant) {
+                name = value(line, "name")
+                next
+            }
+            if (line == "<variant>") {
+                in_variant = 1
+                variant_ours = (name == layout)
+                vname = ""
+                vdescription = ""
+                next
+            }
+            if (line == "</variant>") {
+                if (in_variant && variant_ours && vname != "")
+                    print vname "\t" (vdescription != "" ? vdescription : vname)
+                in_variant = 0
+                variant_ours = 0
+                next
+            }
+            if (!in_variant || !variant_ours)
+                next
+            if (line ~ /^<name>.*<\/name>$/) {
+                vname = value(line, "name")
+            } else if (line ~ /^<description>.*<\/description>$/) {
+                vdescription = value(line, "description")
+            }
+        }
+    ' "$xkb_rules" | while IFS=$'\t' read -r id desc; do
+        [[ -n $id ]] || continue
+        desc=$(xml_text "$desc")
+        printf '%s\t%s (%s)\n' "$id" "$desc" "$id"
+    done | sort -t $'\t' -k2,2 -f)
+    variant_ids=()
+    variant_items=()
+    for line in "${lines[@]}"; do
+        id=${line%%$'\t'*}
+        label=${line#*$'\t'}
+        [[ -n $id ]] || continue
+        variant_ids+=("$id")
+        variant_items+=("$id" "$label")
+    done
+}
+
+default_keyboard() {
+    local layout= variant=
+    local file="$tui_root/etc/profile.d/keyboard.sh"
+    if [[ -r $file ]]; then
+        layout=$(sed -n "s/^[[:space:]]*export XKB_DEFAULT_LAYOUT=['\"]\\?\\([^'\"[:space:]]*\\)['\"]\\?.*/\\1/p" "$file" | head -n 1)
+        variant=$(sed -n "s/^[[:space:]]*export XKB_DEFAULT_VARIANT=['\"]\\?\\([^'\"[:space:]]*\\)['\"]\\?.*/\\1/p" "$file" | head -n 1)
+    fi
+    [[ -n $layout ]] || layout=${XKB_DEFAULT_LAYOUT:-us}
+    [[ -n $variant ]] || variant=${XKB_DEFAULT_VARIANT:-}
+    if ! list_contains "$layout" "${keyboard_ids[@]}"; then
+        layout=us
+    fi
+    printf '%s\n%s' "$layout" "$variant"
+}
+
+step_language() {
+    local choice default
+    default=$(default_from_env)
+    while true; do
+        if choice=$(wt --title "Language" --default-item "$default" --menu \
+            "Choose the language for system messages." 20 74 12 "${locale_menu[@]}" 3>&1 1>&2 2>&3); then
+            language=$choice
+            return
+        fi
+        confirm_cancel
+    done
+}
+
+step_formats() {
+    local choice default
+    default=$(default_formats)
+    while true; do
+        if choice=$(wt --title "Locale" --default-item "$default" --menu \
+            "Choose the regional format for numbers, dates and currency." 20 74 12 "${locale_menu[@]}" 3>&1 1>&2 2>&3); then
+            locale=$choice
+            return
+        fi
+        confirm_cancel
+    done
+}
+
+step_keyboard() {
+    local choice default
+    default=$(printf '%s\n%s' "$(default_keyboard)" | sed -n 1p)
+    while true; do
+        if choice=$(wt --title "Keyboard layout" --default-item "$default" --menu \
+            "Choose your keyboard layout." 20 74 12 "${keyboard_items[@]}" 3>&1 1>&2 2>&3); then
+            layout=$choice
+            return
+        fi
+        confirm_cancel
+    done
+}
+
+step_variant() {
+    local choice default
+    load_variants "$layout"
+    local initial_layout default
+    initial_layout=$(default_keyboard | sed -n 1p)
+    default=$(default_keyboard | sed -n 2p)
+    if [[ $layout != "$initial_layout" ]] || ! list_contains "$default" "${variant_ids[@]}"; then
+        default=
+    fi
+    local items=("__default__" "Default")
+    if ((${#variant_ids[@]})); then
+        items+=("${variant_items[@]}")
+    fi
+    while true; do
+        if choice=$(wt --title "Keyboard variant" --default-item "${default:-__default__}" --menu \
+            "Choose a variant for the $layout layout." 20 74 12 "${items[@]}" 3>&1 1>&2 2>&3); then
+            if [[ $choice == __default__ ]]; then
+                variant=
+            else
+                variant=$choice
+            fi
+            return
+        fi
+        confirm_cancel
+    done
+}
+
+step_timezone() {
+    local choice default
+    default=$(default_timezone)
+    while true; do
+        if choice=$(wt --title "Timezone" --default-item "$default" --menu \
+            "Choose your timezone." 20 74 12 "${timezone_items[@]}" 3>&1 1>&2 2>&3); then
+            zone=$choice
+            return
+        fi
+        confirm_cancel
+    done
+}
+
+valid_hostname() {
+    [[ $1 =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]
+}
+
+valid_username() {
+    local name=$1
+    [[ $name =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || return 1
+    case $name in
+        root|silen|flatpak|polkitd|silen-admin) return 1 ;;
+    esac
+    if [[ -r $tui_root/etc/passwd ]] &&
+        awk -F: -v user="$name" '$1 == user {found=1} END {exit !found}' "$tui_root/etc/passwd"; then
+        return 1
+    fi
+    if [[ -r $tui_root/etc/group ]] &&
+        awk -F: -v user="$name" '$1 == user {found=1} END {exit !found}' "$tui_root/etc/group"; then
+        return 1
+    fi
+    return 0
+}
+
+valid_password() {
+    local LC_ALL=C
+    [[ -n $1 && ${#1} -le 256 && $1 != *:* && $1 != *$'\r'* && $1 != *$'\n'* ]]
+}
+
+step_hostname() {
+    local input default=silen
+    while true; do
+        if input=$(wt --title "Hostname" --inputbox \
+            "Enter a name for this computer." 10 70 "$default" 3>&1 1>&2 2>&3); then
+            if valid_hostname "$input"; then
+                host=$input
+                return
+            fi
+            wt --title "Hostname" --msgbox \
+                "Use letters, digits and hyphens. Do not start or end with a hyphen." 10 70
+        else
+            confirm_cancel
+        fi
+    done
+}
+
+step_username() {
+    local input
+    while true; do
+        if input=$(wt --title "Username" --inputbox \
+            "Enter your username. Use lowercase letters, digits, underscores and hyphens." 11 70 "" 3>&1 1>&2 2>&3); then
+            if valid_username "$input"; then
+                user=$input
+                return
+            fi
+            wt --title "Username" --msgbox \
+                "That username is already in use or not allowed. Choose another." 10 70
+        else
+            confirm_cancel
+        fi
+    done
+}
+
+step_password() {
+    local input
+    while true; do
+        if input=$(wt --title "Password" --passwordbox \
+            "Enter a password for $user." 10 70 "" 3>&1 1>&2 2>&3); then
+            if valid_password "$input"; then
+                password=$input
+                unset input
+                return
+            fi
+            wt --title "Password" --msgbox \
+                "The password cannot be empty or contain a colon or newline." 10 70
+        else
+            confirm_cancel
+        fi
+    done
+}
+
+step_password_confirm() {
+    local input
+    while true; do
+        if input=$(wt --title "Confirm password" --passwordbox \
+            "Enter the password again." 10 70 "" 3>&1 1>&2 2>&3); then
+            if [[ $input == "$password" ]]; then
+                unset input
+                return
+            fi
+            wt --title "Confirm password" --msgbox "The passwords do not match. Try again." 10 70
+            step_password
+        else
+            confirm_cancel
+        fi
+    done
+}
+
+desktop_label() {
+    case $live_profile in
+        standard) printf 'COSMIC' ;;
+        nvidia) printf 'COSMIC (NVIDIA 610)' ;;
+        nvidia-legacy) printf 'COSMIC (NVIDIA 580 Legacy)' ;;
+        niri) printf 'Niri' ;;
+        hyprland) printf 'Hyprland' ;;
+        *) printf 'Silen Linux desktop' ;;
+    esac
+}
+
+graphics_label() {
+    case $graphics_profile in
+        standard) printf 'Mesa' ;;
+        nvidia) printf 'NVIDIA 610' ;;
+        nvidia-legacy) printf 'NVIDIA 580 Legacy' ;;
+        *) printf 'Default' ;;
+    esac
+}
+
+step_desktop() {
+    live_profile=$(tr -d '[:space:]' < "$tui_root/usr/share/silen/live-profile" 2>/dev/null || true)
+    graphics_profile=$(tr -d '[:space:]' < "$tui_root/usr/share/silen/graphics-profile" 2>/dev/null || true)
+    if [[ $live_profile == hyprland ]]; then
+        desktop_config=fresh
+        desktop_note='Fresh Hyprland configuration.'
+    else
+        desktop_config=image
+        desktop_note='The desktop comes from this image.'
+    fi
+    wt --title "Desktop" --msgbox \
+        "Desktop: $(desktop_label)
+Graphics: $(graphics_label)
+
+$desktop_note" 12 70
+}
+
+split_fields() {
+    local rest=$1
+    fields=()
+    while [[ $rest == *$'\x1f'* ]]; do
+        fields+=("${rest%%$'\x1f'*}")
+        rest=${rest#*$'\x1f'}
+    done
+    fields+=("$rest")
+}
+
+human_size() {
+    local bytes=$1
+    if ((bytes >= 1073741824)); then
+        awk -v b="$bytes" 'BEGIN { printf "%.1f GiB", b / 1073741824 }'
+    else
+        awk -v b="$bytes" 'BEGIN { printf "%.0f MiB", b / 1048576 }'
+    fi
+}
+
+step_disk() {
+    local raw rec path seq bytes vendor model ok status parts
+    local name size item choice
+    local -a disk_items=() record
+    local eligible=0
+    while true; do
+        disk_items=()
+        eligible=0
+        if ! raw=$("$helper" --list 2>&1); then
+            wt --title "Disk" --msgbox "Disks could not be detected.
+
+$raw" 12 70
+            if wt --title "Disk" --yesno "Scan again?" 10 60; then
+                continue
+            fi
+            confirm_cancel
+            continue
+        fi
+        raw=${raw%$'\n'}
+        while [[ -n $raw ]]; do
+            rec=${raw%%$'\x1e'*}
+            if [[ $raw == *$'\x1e'* ]]; then
+                raw=${raw#*$'\x1e'}
+            else
+                raw=
+            fi
+            split_fields "$rec"
+            record=("${fields[@]}")
+            ((${#record[@]} >= 8)) || continue
+            path=${record[0]}
+            seq=${record[1]}
+            bytes=${record[2]}
+            vendor=${record[3]}
+            model=${record[4]}
+            ok=${record[5]}
+            status=${record[6]}
+            parts=${record[7]}
+            [[ -n $path ]] || continue
+            name="$vendor $model"
+            name=${name#"${name%%[![:space:]]*}"}
+            name=${name%"${name##*[![:space:]]}"}
+            [[ -n $name ]] || name=$path
+            size=$(human_size "$bytes")
+            if [[ $ok == yes ]]; then
+                item="$size | $name | Ready"
+                eligible=$((eligible + 1))
+            else
+                item="$size | $name | Unavailable: $status"
+            fi
+            disk_items+=("$path" "$item")
+            disk_sequences[$path]=$seq
+            disk_names[$path]=$name
+            disk_sizes[$path]=$size
+            disk_eligibility[$path]=$ok
+            disk_statuses[$path]=$status
+            disk_partition_info[$path]=$parts
+        done
+        if ((${#disk_items[@]} == 0)); then
+            wt --title "Disk" --msgbox "No disks were found." 10 60
+            if wt --title "Disk" --yesno "Scan again?" 10 60; then
+                continue
+            fi
+            confirm_cancel
+            continue
+        fi
+        if ! choice=$(wt --title "Disk" --menu \
+            "Choose the disk to erase and install on. At least 32 GiB is required." 20 76 12 "${disk_items[@]}" 3>&1 1>&2 2>&3); then
+            confirm_cancel
+            continue
+        fi
+        if [[ ${disk_eligibility[$choice]:-no} != yes ]]; then
+            wt --title "Disk" --msgbox "$choice cannot be used: ${disk_statuses[$choice]:-unavailable}" 10 70
+            continue
+        fi
+        disk=$choice
+        disk_seq=${disk_sequences[$disk]}
+        disk_model=${disk_names[$disk]}
+        disk_size=${disk_sizes[$disk]}
+        disk_partitions=${disk_partition_info[$disk]}
+        return
+    done
+}
+
+step_layout() {
+    local choice default=none
+    while true; do
+        if choice=$(wt --title "Partition layout" --notags --default-item "$default" --menu \
+            "Choose the partition layout.
+
+The disk gets a new GPT partition table:
+- 1 GiB EFI system partition (FAT32)
+- optional swap partition
+- remaining space as ext4 root" 20 76 4 \
+            none "No swap" \
+            2048 "2 GiB swap" \
+            4096 "4 GiB swap" \
+            8192 "8 GiB swap" 3>&1 1>&2 2>&3); then
+            swap=$choice
+            return
+        fi
+        confirm_cancel
+    done
+}
+
+layout_summary() {
+    if [[ $swap == none ]]; then
+        printf '%s' "  1  EFI system (FAT32, 1 GiB) -> /boot/efi
+  2  Root (ext4, remaining space) -> /"
+    else
+        local gib=$((swap / 1024))
+        printf '%s' "  1  EFI system (FAT32, 1 GiB) -> /boot/efi
+  2  Swap (swap, $gib GiB)
+  3  Root (ext4, remaining space) -> /"
+    fi
+}
+
+summary_text() {
+    local keyboard=$layout${variant:+-$variant}
+    local partitions=${disk_partitions:-None}
+    if [[ ${#partitions} -gt 140 ]]; then
+        partitions="${partitions:0:137}..."
+    fi
+    local swap_text="No swap"
+    [[ $swap == none ]] || swap_text="$((swap / 1024)) GiB"
+    printf '%s' "Language: $language
+Formats:  $locale
+Keyboard: $keyboard
+Timezone: $zone
+User:     $user on $host
+Desktop:  $(desktop_label)
+
+Disk:     $disk ($disk_model, $disk_size)
+Existing: $partitions
+Layout:
+$(layout_summary)
+Swap:     $swap_text
+Boot:     UEFI with GRUB"
+}
+
+confirm_erase() {
+    local expected="ERASE $disk" input
+    while true; do
+        if ! wt --title "Confirm installation" --defaultno --yesno \
+            "$(summary_text)
+
+Erase $disk and install Silen Linux?
+All data on $disk will be deleted." 24 78; then
+            if wt --title "Cancel" --yesno "Cancel installation and open the live shell?" 10 64; then
+                live_shell
+            fi
+            continue
+        fi
+        while true; do
+            if ! input=$(wt --title "Confirm installation" --inputbox \
+                "Type $expected to confirm erasing $disk." 11 74 "" 3>&1 1>&2 2>&3); then
+                break
+            fi
+            if [[ $input == "$expected" ]]; then
+                confirmation=$input
+                return
+            fi
+            wt --title "Confirm installation" --msgbox "Type $expected exactly." 10 70
+        done
+    done
+}
+
+run_helper() {
+    if ((EUID == 0)); then
+        unshare --mount --propagation private -- "$helper"
+    else
+        doas -n unshare --mount --propagation private -- "$helper"
+    fi
+}
+
+gauge_write() {
+    printf 'XXX\n%d\n%s\nXXX\n' "$1" "$2" >&4
+}
+
+step_install() {
+    local status_line line cur total label pct last_line= verified=0
+    install_error=
+    [[ -x $helper ]] || { install_error="The installer backend is missing."; return 1; }
+    command -v unshare >/dev/null || { install_error="The live image is missing unshare."; return 1; }
+    if ((EUID != 0)); then
+        command -v doas >/dev/null || { install_error="The live image is missing doas."; return 1; }
+    fi
+    [[ -z $work ]] || rm -rf -- "$work"
+    work=$(mktemp -d "${TMPDIR:-/tmp}/silen-tui-XXXXXXXX") || { install_error="A temporary directory could not be created."; return 1; }
+    mkfifo "$work/progress" "$work/output"
+    wt --title "Installing Silen Linux" --gauge "Starting installation..." 12 72 0 < "$work/progress" &
+    local gauge=$!
+    exec 4<>"$work/progress"
+    (
+        printf '%s\0' "$disk" "$disk_seq" "$confirmation" "$user" "$host" \
+            "$layout" "$variant" "$zone" "$language" "$locale" "$password" "$desktop_config" "$swap" |
+            run_helper > "$work/output" 2>&1
+        printf '%s\n' "$?" > "$work/status"
+    ) &
+    local backend=$!
+    exec 3<"$work/output"
+    while IFS= read -r line <&3; do
+        [[ $line == *$'\r' ]] && line=${line%$'\r'}
+        case $line in
+            'SILEN_STAGE '*)
+                read -r _ cur total label <<< "$line"
+                if [[ $cur =~ ^[0-9]+$ && $total =~ ^[0-9]+$ && $total -gt 0 ]]; then
+                    pct=$((cur * 100 / total))
+                    ((pct > 99)) && pct=99
+                    gauge_write "$pct" "Step $cur of $total: $label"
+                fi
+                ;;
+            'SILEN_ERROR '*)
+                install_error=${line#SILEN_ERROR }
+                ;;
+            'SILEN_VERIFIED')
+                verified=1
+                ;;
+            '')
+                ;;
+            *)
+                last_line=$line
+                ;;
+        esac
+    done
+    exec 3<&-
+    wait "$backend" 2>/dev/null || true
+    status_line=
+    [[ -r $work/status ]] && IFS= read -r status_line < "$work/status"
+    if [[ $status_line == 0 && $verified == 1 ]]; then
+        gauge_write 100 "Installation complete."
+        exec 4>&-
+        wait "$gauge" 2>/dev/null || true
+        return 0
+    fi
+    if [[ -z $install_error ]]; then
+        if [[ -n $last_line ]]; then
+            install_error=$last_line
+        elif [[ -n $status_line ]]; then
+            install_error="The installer exited with status $status_line."
+        else
+            install_error="The installer did not finish."
+        fi
+    fi
+    exec 4>&-
+    wait "$gauge" 2>/dev/null || true
+    return 1
+}
+
+run_root() {
+    if ((EUID == 0)); then
+        "$@"
+    else
+        doas -n "$@"
+    fi
+}
+
+step_finish() {
+    local success=$1 choice
+    while true; do
+        if ((success)); then
+            if choice=$(wt --title "Finished" --nocancel --menu \
+                "Installation completed.
+
+Remove the install medium before rebooting.
+
+What do you want to do?" 16 72 6 \
+                reboot "Reboot now" poweroff "Power off" shell "Exit to live shell" 3>&1 1>&2 2>&3); then
+                case $choice in
+                    reboot)
+                        if wt --title "Reboot" --yesno "Remove the install medium, then reboot now?" 10 66; then
+                            if run_root /usr/bin/systemctl reboot; then
+                                exit 0
+                            fi
+                            wt --title "Reboot" --msgbox "Reboot failed. Use Exit to live shell." 10 66
+                        fi
+                        ;;
+                    poweroff)
+                        if run_root /usr/bin/systemctl poweroff; then
+                            exit 0
+                        fi
+                        wt --title "Power off" --msgbox "Power off failed. Use Exit to live shell." 10 66
+                        ;;
+                    shell)
+                        live_shell
+                        ;;
+                esac
+            else
+                live_shell
+            fi
+        else
+            wt --title "Installation failed" --msgbox \
+                "Installation did not complete.
+
+You can return to the live shell and try again." 12 70
+            live_shell
+        fi
+    done
+}
+
+main() {
+    [[ -t 0 && -t 1 ]] || die "run this installer in a terminal"
+    command -v whiptail >/dev/null || die "whiptail is missing"
+    trap cleanup EXIT
+    load_locales
+    local locale_menu=()
+    local id
+    for id in "${locale_ids[@]}"; do
+        locale_menu+=("$id" "$id")
+    done
+    load_timezones
+    load_keyboards
+    live_profile= graphics_profile= desktop_config=image
+    language= locale= layout= variant= zone= host= user= password= swap=none
+    disk= disk_seq= disk_model= disk_size= disk_partitions= confirmation=
+    install_error=
+    declare -gA disk_sequences disk_names disk_sizes disk_eligibility disk_statuses disk_partition_info
+
+    wt --title "Welcome" --msgbox \
+        "Welcome to Silen Linux.
+
+This installer copies the live system to a disk.
+It erases the disk you choose.
+
+Keep the computer connected to power." 14 70
+    step_language
+    step_formats
+    step_keyboard
+    step_variant
+    step_timezone
+    step_hostname
+    step_username
+    step_password
+    step_password_confirm
+    step_desktop
+    step_disk
+    step_layout
+    while true; do
+        confirm_erase
+        if step_install; then
+            unset password
+            password=
+            step_finish 1
+            return
+        fi
+        unset password
+        password=
+        wt --title "Installation failed" --msgbox "Installation failed.
+
+$install_error" 16 74
+        if wt --title "Installation failed" --yesno "Choose the disk again and retry?" 10 64; then
+            step_password
+            step_password_confirm
+            step_disk
+            step_layout
+            continue
+        fi
+        step_finish 0
+        return
+    done
+}
+
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+    return 0
+fi
+main "$@"

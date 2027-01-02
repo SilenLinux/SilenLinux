@@ -16,7 +16,7 @@ remix of another distribution.
 - **UEFI and x86_64** — GRUB boots Linux with a Dracut initramfs, and
   systemd manages the running system.
 - **Live desktop images** — boot directly into a complete Wayland desktop
-  with Mesa graphics, NetworkManager, PipeWire audio and the Qt installer.
+  with Mesa graphics, NetworkManager, PipeWire audio and the installer.
 - **SPK package manager** — a fast, self-contained package manager with
   signed repository metadata, dependency resolution, file ownership
   tracking and safe transactions.
@@ -29,9 +29,8 @@ Install Silen application and SPK.
 | Edition | Desktop experience |
 | --- | --- |
 | **COSMIC** | The COSMIC desktop on Wayland, with the COSMIC greeter on first boot after installation. |
-| **Umbriel** | The Umbriel Wayland desktop. |
 | **Niri** | Niri with XWayland via xwayland-satellite. |
-| **Hyprland** | Hyprland with the end-4 Quickshell desktop as the live default. |
+| **Hyprland** | Hyprland with a clean default configuration and the Silen graphical login. |
 | **Text** | A minimal console-only image. |
 
 Each desktop edition is available in three graphics variants:
@@ -48,22 +47,23 @@ session runs entirely in memory, so changes are temporary until you
 install.
 
 - Log in to the live console as `silen` with password `silen`.
-- The root password is `2010`.
+- The live root password is `2010`. Installed systems lock the root account,
+  so use `doas` there.
 - On desktop images, tty1 signs in automatically and starts the selected
   desktop. Use `Ctrl+Alt+F2` for a regular console.
-- **Install Silen** opens once per live session and can be reopened from
-  the application launcher.
+- The text installer opens once per live session. The graphical installer
+  remains available as **Install Silen** in the application menu.
 - Wired networking uses DHCP through NetworkManager. For Wi-Fi, run
-  `sudo nmtui`, or connect with
-  `sudo nmcli --ask device wifi connect "NETWORK_NAME"`.
+  `doas nmtui`, or connect with
+  `doas nmcli --ask device wifi connect "NETWORK_NAME"`.
 
 ## Installing and managing software
 
 SPK is the native package manager. On a running Silen system:
 
 ```bash
-sudo spk ls                  # list registered packages
-sudo spk get ./NAME.spk      # install a local package archive
+doas spk ls                  # list registered packages
+doas spk get ./NAME.spk      # install a local package archive
 ```
 
 Repository commands such as `spk sync`, `spk search` and `spk info` work
@@ -73,11 +73,12 @@ edited configuration files when removing software.
 
 ## Installing Silen
 
-The installer writes a GPT layout with a FAT32 EFI system partition and an
-ext4 root, then unpacks the live image onto the target disk. The desktop
-and graphics variant are fixed by the image you booted. After
-installation, COSMIC uses the COSMIC greeter on VT 1; Umbriel, Niri and
-Hyprland start from a normal tty1 login.
+The text installer writes a GPT layout with a FAT32 EFI system partition,
+optional swap and an ext4 root, then unpacks the live image onto the
+target disk. The graphical installer remains available from the menu. The
+desktop and graphics variant are fixed by the image you booted. After
+installation, COSMIC uses the COSMIC greeter on VT 1. Niri and Hyprland
+start from a normal tty1 login.
 
 ## Project status
 

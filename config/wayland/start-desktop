@@ -19,14 +19,11 @@ systemctl --user start silen-desktop.target ||
     echo 'start-desktop: could not start silen-desktop.target' >&2
 systemctl --user start --no-block pipewire.service pipewire-pulse.service wireplumber.service
 systemctl --user start xdg-desktop-portal.service
-# Umbriel uses Noctalia for notifications. The other desktops use mako.
-if [[ $desktop != umbriel ]]; then
-    mako &
-fi
+mako &
 DESKTOP_AUTOSTART_ID="" /usr/libexec/polkit-mate-authentication-agent-1 &
-if [[ -s /usr/share/silen/live-profile && -x /usr/libexec/silen/silen-installer-run ]]; then
+if [[ -s /usr/share/silen/live-profile && -x /usr/libexec/silen/silen-tui-installer-run ]]; then
     echo 'starting the live installer'
-    /usr/libexec/silen/silen-installer-run --autostart &
+    /usr/libexec/silen/silen-tui-installer-run --autostart &
 else
     echo 'installed session; installer autostart skipped'
 fi

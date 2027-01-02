@@ -33,13 +33,11 @@ case $desktop in
     Hyprland)
         exec Hyprland --config /usr/share/silen/greeter/hyprland.lua
         ;;
-    umbriel)
-        if [[ -z ${DBUS_SESSION_BUS_ADDRESS:-} ]] && command -v dbus-run-session >/dev/null 2>&1; then
-            exec dbus-run-session -- /usr/bin/umbriel -c /usr/share/silen/greeter/umbriel.toml
-        fi
-        exec /usr/bin/umbriel -c /usr/share/silen/greeter/umbriel.toml
+    niri)
+        exec niri -c /usr/share/silen/greeter/niri.kdl
         ;;
     *)
-        exec niri -c /usr/share/silen/greeter/niri.kdl
+        log "unknown desktop $desktop"
+        exit 1
         ;;
 esac

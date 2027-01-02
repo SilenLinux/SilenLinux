@@ -1,0 +1,24 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+if [[ ${1:-} == --autostart ]]; then
+    [[ -s /usr/share/silen/live-profile && ${USER:-} == silen && -n ${XDG_RUNTIME_DIR:-} &&
+       -n ${WAYLAND_DISPLAY:-} ]] || exit 0
+    socket=$WAYLAND_DISPLAY
+    [[ $socket == /* ]] || socket=$XDG_RUNTIME_DIR/$socket
+    for attempt in {1..30}; do
+        [[ -S $socket && -S $XDG_RUNTIME_DIR/bus ]] && break
+        sleep 1
+    done
+    [[ -S $socket && -S $XDG_RUNTIME_DIR/bus ]] || exit 1
+    mkdir -m 700 "$XDG_RUNTIME_DIR/silen-tui-installer-${XDG_SESSION_ID:-${socket##*/}}" 2>/dev/null || exit 0
+    if command -v kitty >/dev/null; then
+        exec kitty --class silen-installer --title "Install Silen" /usr/libexec/silen/silen-tui-installer
+    fi
+    if command -v cosmic-term >/dev/null; then
+        export SHELL=/usr/libexec/silen/silen-tui-installer
+        exec cosmic-term
+    fi
+    exit 1
+fi
+exec /usr/libexec/silen/silen-tui-installer "$@"

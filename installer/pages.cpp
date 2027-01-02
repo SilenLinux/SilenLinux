@@ -44,8 +44,6 @@ QString profileName(const QString &profile)
         return QStringLiteral("COSMIC (NVIDIA 610)");
     if (profile == QStringLiteral("nvidia-legacy"))
         return QStringLiteral("COSMIC (NVIDIA 580 Legacy)");
-    if (profile == QStringLiteral("umbriel"))
-        return QStringLiteral("Umbriel");
     if (profile == QStringLiteral("hyprland"))
         return QStringLiteral("Hyprland");
     if (profile == QStringLiteral("niri"))
@@ -564,7 +562,7 @@ AccountPage::AccountPage(QWidget *parent) : Page(parent)
         warning->setVisible(letters.size() < 8 || repeated || common.contains(password, Qt::CaseInsensitive));
     });
 
-    auto *note = new QLabel(QStringLiteral("This account can use sudo through the silen-admin group."));
+    auto *note = new QLabel(QStringLiteral("This account can use doas through the silen-admin group."));
     note->setObjectName(QStringLiteral("Muted"));
     note->setWordWrap(true);
     contentLayout()->addWidget(note);
@@ -645,52 +643,13 @@ DesktopPage::DesktopPage(const QString &profile, QWidget *parent)
         return;
     }
 
-    m_end4Available = QFileInfo::exists(QStringLiteral("/usr/share/silen/hyprland/end-4/READY"));
-    m_choice = m_end4Available ? QStringLiteral("end4") : QStringLiteral("fresh");
-
-    m_end4 = new QRadioButton(QStringLiteral("end-4"));
-    m_fresh = new QRadioButton(QStringLiteral("Fresh Hyprland"));
-    auto *group = new QButtonGroup(this);
-    group->setExclusive(true);
-    group->addButton(m_end4);
-    group->addButton(m_fresh);
-    m_end4->setChecked(m_choice == QStringLiteral("end4"));
-    m_fresh->setChecked(m_choice == QStringLiteral("fresh"));
-    m_end4->setEnabled(m_end4Available);
-
-    auto *end4Note = new QLabel(m_end4Available
-        ? QStringLiteral("Use the live desktop with Quickshell and end-4 shortcuts.")
-        : QStringLiteral("This image does not include end-4."));
-    end4Note->setWordWrap(true);
-    end4Note->setObjectName(QStringLiteral("Muted"));
-    auto *freshNote = new QLabel(QStringLiteral(
-        "Kitty, Fuzzel, Yambar and basic shortcuts. No Quickshell session."));
-    freshNote->setWordWrap(true);
-    freshNote->setObjectName(QStringLiteral("Muted"));
-
-    contentLayout()->addSpacing(12);
-    contentLayout()->addWidget(m_end4);
-    contentLayout()->addWidget(end4Note);
-    contentLayout()->addSpacing(10);
-    contentLayout()->addWidget(m_fresh);
-    contentLayout()->addWidget(freshNote);
+    m_choice = QStringLiteral("fresh");
+    auto *note = new QLabel(QStringLiteral(
+        "Fresh Hyprland: Kitty, Fuzzel, Yambar and basic shortcuts."));
+    note->setWordWrap(true);
+    note->setObjectName(QStringLiteral("Muted"));
+    contentLayout()->addWidget(note);
     contentLayout()->addStretch();
-
-    const auto choose = [this](const QString &choice) {
-        if (m_choice == choice)
-            return;
-        m_choice = choice;
-        clearError();
-        emit selectionChanged();
-    };
-    connect(m_end4, &QRadioButton::toggled, this, [choose](bool checked) {
-        if (checked)
-            choose(QStringLiteral("end4"));
-    });
-    connect(m_fresh, &QRadioButton::toggled, this, [choose](bool checked) {
-        if (checked)
-            choose(QStringLiteral("fresh"));
-    });
 }
 
 QString DesktopPage::title() const
@@ -702,41 +661,23 @@ QString DesktopPage::subtitle() const
 {
     if (m_profile != QStringLiteral("hyprland"))
         return QStringLiteral("The desktop comes from the image.");
-    return QStringLiteral("Choose a configuration for your account.");
+    return QStringLiteral("A standard Hyprland configuration is installed.");
 }
 
 bool DesktopPage::validate()
 {
-    if (m_profile != QStringLiteral("hyprland"))
-        return true;
-    if (m_choice == QStringLiteral("end4") && !m_end4Available) {
-        setError(QStringLiteral("The end-4 desktop is not on this image."));
-        return false;
-    }
-    if (m_choice != QStringLiteral("end4") && m_choice != QStringLiteral("fresh")) {
-        setError(QStringLiteral("Choose a Hyprland configuration."));
-        return false;
-    }
     clearError();
     return true;
 }
 
 QWidget *DesktopPage::initialFocus()
 {
-    if (m_fresh && m_fresh->isChecked())
-        return m_fresh;
-    if (m_end4 && m_end4->isEnabled())
-        return m_end4;
-    return m_fresh;
+    return nullptr;
 }
 
 bool DesktopPage::canContinue() const
 {
-    if (m_profile != QStringLiteral("hyprland"))
-        return true;
-    if (m_choice == QStringLiteral("fresh"))
-        return true;
-    return m_choice == QStringLiteral("end4") && m_end4Available;
+    return true;
 }
 
 void DesktopPage::applyTo(InstallerState &state) const
@@ -876,12 +817,6 @@ void ReviewPage::setState(const InstallerState &state)
                            .arg(state.language, state.locale, state.keyboardName, state.timezone,
                                 disk.isEmpty() ? QStringLiteral("Not selected") : disk, model, capacity,
                                 state.username, state.hostname, profileName(state.profile)));
-    if (state.profile == QStringLiteral("hyprland")) {
-        const QString configuration = state.desktopConfig == QStringLiteral("end4")
-            ? QStringLiteral("Keep end-4 desktop")
-            : QStringLiteral("Fresh Hyprland");
-        m_summary->setText(m_summary->text() + QStringLiteral("\nConfiguration:  %1").arg(configuration));
-    }
     m_diskWarning->setText(disk.isEmpty()
                                ? QStringLiteral("No disk is selected.")
                                : QStringLiteral("All data on %1 will be erased.").arg(disk));

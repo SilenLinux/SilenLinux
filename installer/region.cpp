@@ -68,8 +68,7 @@ QString desktopEdition()
     if (!file.open(QIODevice::ReadOnly))
         return {};
     const auto value = QString::fromUtf8(file.readAll()).trimmed().toLower();
-    return value == QStringLiteral("umbriel") || value == QStringLiteral("niri")
-                   || value == QStringLiteral("hyprland")
+    return value == QStringLiteral("niri") || value == QStringLiteral("hyprland")
                ? value : QString();
 }
 
@@ -87,7 +86,7 @@ bool writeLiveKeyboardFile(const QString &layout, const QString &variant)
     if (!safe.match(layout).hasMatch() || !safe.match(variant).hasMatch())
         return false;
     QProcess process;
-    process.start(QStringLiteral("/usr/bin/sudo"), {QStringLiteral("-n"), QStringLiteral("/usr/bin/tee"),
+    process.start(QStringLiteral("/usr/bin/doas"), {QStringLiteral("-n"), QStringLiteral("/usr/bin/tee"),
                                             QStringLiteral("/etc/profile.d/keyboard.sh")});
     if (!process.waitForStarted(3000))
         return false;
@@ -98,7 +97,7 @@ bool writeLiveKeyboardFile(const QString &layout, const QString &variant)
     if (!process.waitForFinished(5000) || process.exitStatus() != QProcess::NormalExit
         || process.exitCode() != 0)
         return false;
-    return runTool(QStringLiteral("/usr/bin/sudo"), {QStringLiteral("-n"), QStringLiteral("/usr/bin/chmod"),
+    return runTool(QStringLiteral("/usr/bin/doas"), {QStringLiteral("-n"), QStringLiteral("/usr/bin/chmod"),
                                              QStringLiteral("0644"), QStringLiteral("/etc/profile.d/keyboard.sh")});
 }
 }
@@ -293,19 +292,6 @@ bool applyLiveKeyboard(const QString &id)
         return process.waitForStarted(3000) && process.waitForFinished(5000)
                && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0
                && process.readAllStandardOutput().trimmed() == "ok";
-    }
-    if (edition == QStringLiteral("umbriel")) {
-        const auto tomlString = [](const QString &value) {
-            auto escaped = value;
-            escaped.replace('\\', QStringLiteral("\\\\")).replace('"', QStringLiteral("\\\""));
-            return QStringLiteral("\"%1\"").arg(escaped);
-        };
-        return runTool(QStringLiteral("/usr/bin/umbriel"),
-                       {QStringLiteral("msg"), QStringLiteral("config"), QStringLiteral("set"),
-                        QStringLiteral("input.keyboard.layout"), tomlString(layout)})
-               && runTool(QStringLiteral("/usr/bin/umbriel"),
-                          {QStringLiteral("msg"), QStringLiteral("config"), QStringLiteral("set"),
-                           QStringLiteral("input.keyboard.variant"), tomlString(variant)});
     }
     // Niri cannot replace its keyboard layout at runtime. The saved profile
     // applies on the next session; installation always writes it for boot.

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022
 
 project="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 out="$project/out"
@@ -22,7 +23,7 @@ for dir in "$work" "$work/sources" "$out/logs"; do
 done
 exec 9>"$work/lock"
 flock 9
-log="$(mktemp "$out/logs/bootstrap-XXXXXXXX.log")"
+log="$(mktemp "$out/logs/bootstrap-XXXXXXXX")"; mv -- "$log" "$log.log"; log="$log.log"
 printf 'Bootstrap log: %s\n' "$log"
 exec > >(tee -a "$log") 2>&1
 
@@ -156,7 +157,7 @@ if [[ ! -f "$work/sysroot/.glibc-source" ]]; then
     "$out/work/spk" verify "$header_archive" || die "invalid kernel header package"
     install -d "$work/sysroot/usr/include" "$work/sysroot/usr/lib" "$work/sysroot/etc"
     tar --zstd -xf "$header_archive" --no-same-owner --no-same-permissions \
-        --strip-components=3 -C "$work/sysroot/usr/include" --wildcards 'root/usr/include/*'
+        --strip-components=3 -C "$work/sysroot/usr/include" 'root/usr/include/*'
     for spec in bin:usr/bin sbin:usr/bin lib:usr/lib lib64:usr/lib usr/lib64:lib; do
         [[ -L "$work/sysroot/${spec%%:*}" ]] || ln -s "${spec#*:}" "$work/sysroot/${spec%%:*}"
     done

@@ -1,5 +1,5 @@
 #!/usr/bin/bash
-# Graphical session for Niri, Umbriel and Hyprland.
+# Graphical session for Niri and Hyprland.
 # greetd and a tty login both use this, so the same config applies to every user.
 set -uo pipefail
 . /usr/libexec/silen/graphics-env
@@ -33,8 +33,7 @@ else
     log "no DRM device after 2s; starting the compositor anyway"
 fi
 # Prefer the standard systemd user bus so the compositor's children share
-# it with the user services (PipeWire, portals). start-umbriel otherwise
-# creates a private dbus-run-session bus when this variable is unset.
+# it with the user services (PipeWire, portals).
 if [[ -z ${DBUS_SESSION_BUS_ADDRESS:-} && -n ${XDG_RUNTIME_DIR:-} ]]; then
     for _ in $(seq 1 30); do
         [[ -S $XDG_RUNTIME_DIR/bus ]] && break
@@ -50,10 +49,6 @@ fi
 case $desktop in
     niri)
         exec niri --session -c /usr/share/silen/niri/config.kdl
-        ;;
-    umbriel)
-        export TERMINAL=kitty
-        exec /usr/bin/start-umbriel
         ;;
     Hyprland)
         exec /usr/libexec/silen/hyprland-session

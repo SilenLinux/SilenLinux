@@ -29,10 +29,6 @@ export MOZ_ENABLE_WAYLAND=1
 
 if [[ ${1:-} == --ready ]]; then
     [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} && -n ${WAYLAND_DISPLAY:-} ]] || exit 1
-    desktop_config=${2:-}
-    if [[ $desktop_config == end4 ]]; then
-        flock -no "$XDG_RUNTIME_DIR/silen-ii.lock" /usr/bin/qs -c ii &
-    fi
     session_env=(XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS MOZ_ENABLE_WAYLAND)
     if ((nvidia_gpu)); then
         session_env+=(LIBVA_DRIVER_NAME __GLX_VENDOR_LIBRARY_NAME GBM_BACKEND)
@@ -59,33 +55,27 @@ if [[ ${1:-} == --ready ]]; then
         log "PipeWire did not start"
     timeout 5s systemctl --user start --no-block silen-desktop.target || log "desktop target did not start"
     timeout 5s systemctl --user start --no-block xdg-desktop-portal.service || log "desktop portal did not start"
-    if [[ $desktop_config == fresh ]]; then
-        if [[ -x /usr/bin/swaybg && -f /usr/share/backgrounds/silen/silenlinux.png ]]; then
-            swaybg -i /usr/share/backgrounds/silen/silenlinux.png -m fill &
-        else
-            log "wallpaper helper is missing"
-        fi
-        if [[ -f /etc/xdg/yambar/config.yml ]]; then
-            yambar -c /etc/xdg/yambar/config.yml &
-        fi
-        if command -v mako >/dev/null; then
-            mako &
-        else
-            log "mako is not installed"
-        fi
-        if [[ -x /usr/libexec/polkit-mate-authentication-agent-1 ]]; then
-            DESKTOP_AUTOSTART_ID="" /usr/libexec/polkit-mate-authentication-agent-1 &
-        else
-            log "polkit authentication agent is missing"
-        fi
+    if [[ -x /usr/bin/swaybg && -f /usr/share/backgrounds/silen/silenlinux.png ]]; then
+        swaybg -i /usr/share/backgrounds/silen/silenlinux.png -m fill &
+    else
+        log "wallpaper helper is missing"
     fi
-    if [[ -s /usr/share/silen/live-profile && -x /usr/libexec/silen/silen-installer-run ]]; then
+    if [[ -f /etc/xdg/yambar/config.yml ]]; then
+        yambar -c /etc/xdg/yambar/config.yml &
+    fi
+    if command -v mako >/dev/null; then
+        mako &
+    else
+        log "mako is not installed"
+    fi
+    if [[ -x /usr/libexec/polkit-mate-authentication-agent-1 ]]; then
+        DESKTOP_AUTOSTART_ID="" /usr/libexec/polkit-mate-authentication-agent-1 &
+    else
+        log "polkit authentication agent is missing"
+    fi
+    if [[ -s /usr/share/silen/live-profile && -x /usr/libexec/silen/silen-tui-installer-run ]]; then
         log "starting the live installer"
-        /usr/libexec/silen/silen-installer-run --autostart
-        status=$?
-        if ((status)); then
-            log "installer autostart failed with status $status"
-        fi
+        /usr/libexec/silen/silen-tui-installer-run --autostart &
     else
         log "installed session; installer autostart skipped"
     fi
@@ -98,21 +88,9 @@ if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
     exit 1
 fi
 
-desktop_config=fresh
-if [[ -f /etc/silen/desktop-config ]]; then
-    desktop_config=$(tr -d '[:space:]' < /etc/silen/desktop-config)
-fi
-case $desktop_config in
-    fresh|end4) ;;
-    *)
-        log "unknown desktop configuration: $desktop_config"
-        exit 1
-        ;;
-esac
 config_dir=${XDG_CONFIG_HOME:-$HOME/.config}/hypr
-if [[ ! -s $config_dir/hyprland.lua || ( $desktop_config == end4 && ! -d ${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/ii ) ]]; then
+if [[ ! -s $config_dir/hyprland.lua ]]; then
     /usr/libexec/silen/apply-hyprland-config --user-only || exit 1
 fi
-log "desktop configuration is $desktop_config"
 
 exec flock -no "$XDG_RUNTIME_DIR/silen-hyprland.lock" /usr/bin/start-hyprland -- --config "$config_dir/hyprland.lua"

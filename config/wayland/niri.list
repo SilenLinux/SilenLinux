@@ -72,24 +72,24 @@ quickshell-0.3.2-2-x86_64.spk
 
 # Wayland applications and portals
 kitty-0.51.1-2-x86_64.spk
-wl-clipboard-2.3.0-1-x86_64.spk
-fcft-3.3.3-1-x86_64.spk
+wl-clipboard-2.3.0-2-x86_64.spk
+fcft-3.3.3-2-x86_64.spk
 fuzzel-1.15.1-1-x86_64.spk
-libyaml-0.2.5-1-x86_64.spk
+libyaml-0.2.5-2-x86_64.spk
 yambar-1.11.0-1-x86_64.spk
-mako-1.10.0-1-x86_64.spk
-swaybg-1.2.2-1-x86_64.spk
-mate-polkit-1.28.1-1-x86_64.spk
-xdg-desktop-portal-gtk-1.15.3-2-x86_64.spk
-grim-1.4.0-1-x86_64.spk
-slurp-1.5.0-1-x86_64.spk
-inih-63-1-x86_64.spk
-xdg-desktop-portal-wlr-0.9.0-1-x86_64.spk
+mako-1.10.0-2-x86_64.spk
+swaybg-1.2.2-2-x86_64.spk
+mate-polkit-1.28.1-2-x86_64.spk
+xdg-desktop-portal-gtk-1.15.3-3-x86_64.spk
+grim-1.4.0-2-x86_64.spk
+slurp-1.5.0-2-x86_64.spk
+inih-63-2-x86_64.spk
+xdg-desktop-portal-wlr-0.9.0-2-x86_64.spk
 
 # Niri compositor and Xwayland satellite
-niri-26.04-1-x86_64.spk
-xcb-util-0.4.1-1-x86_64.spk
-xcb-util-image-0.4.1-1-x86_64.spk
-xcb-util-renderutil-0.3.10-1-x86_64.spk
-xcb-util-cursor-0.1.6-1-x86_64.spk
-xwayland-satellite-0.8.3-1-x86_64.spk
+niri-26.04-2-x86_64.spk
+xcb-util-0.4.1-2-x86_64.spk
+xcb-util-image-0.4.1-2-x86_64.spk
+xcb-util-renderutil-0.3.10-2-x86_64.spk
+xcb-util-cursor-0.1.6-2-x86_64.spk
+xwayland-satellite-0.8.3-2-x86_64.spk

@@ -152,9 +152,6 @@ signals:
 private:
     QString m_profile;
     QString m_choice;
-    bool m_end4Available = false;
-    QRadioButton *m_end4 = nullptr;
-    QRadioButton *m_fresh = nullptr;
 };
 
 class ReviewPage : public Page {

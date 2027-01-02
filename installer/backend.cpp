@@ -139,7 +139,7 @@ InstallBackend::InstallBackend(QObject *parent) : QObject(parent)
             return;
         m_process.kill();
         m_process.waitForFinished(2000);
-        fail(QStringLiteral("The installation helper did not start. Check that the live session allows passwordless sudo."));
+        fail(QStringLiteral("The installation helper did not start. Check that the live session allows passwordless doas."));
     });
     connect(&m_process, &QProcess::started, this, [this] {
         m_startTimeout.stop();
@@ -156,7 +156,7 @@ InstallBackend::InstallBackend(QObject *parent) : QObject(parent)
         if (error != QProcess::FailedToStart)
             return;
         m_startTimeout.stop();
-        fail(QStringLiteral("The installation helper could not be started. Check sudo and unshare in the live image."));
+        fail(QStringLiteral("The installation helper could not be started. Check doas and unshare in the live image."));
     });
     connect(&m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         consumeOutput();
@@ -245,14 +245,14 @@ void InstallBackend::start(const InstallRequest &request)
     QStringList arguments{QStringLiteral("--mount"), QStringLiteral("--propagation"),
                           QStringLiteral("private"), QStringLiteral("--"), helper};
     if (geteuid() != 0) {
-        program = QStandardPaths::findExecutable(QStringLiteral("sudo"));
+        program = QStandardPaths::findExecutable(QStringLiteral("doas"));
         if (program.isEmpty()) {
-            fail(QStringLiteral("The live image is missing sudo."));
+            fail(QStringLiteral("The live image is missing doas."));
             return;
         }
-        QStringList sudoArguments{QStringLiteral("-n"), QStringLiteral("--"), unshare};
-        sudoArguments += arguments;
-        arguments = sudoArguments;
+        QStringList doasArguments{QStringLiteral("-n"), unshare};
+        doasArguments += arguments;
+        arguments = doasArguments;
     }
 
     m_request = request.serialize();

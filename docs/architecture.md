@@ -12,15 +12,13 @@ The toolchain and the live userspace are built from upstream sources.
 The rootless development container provides build tools. Its distro
 libraries stay in that container.
 
-COSMIC, Umbriel, Niri and Hyprland share a Wayland base with Mesa,
-XWayland, PipeWire, WirePlumber, SPK, Flatpak and the Qt installer.
+COSMIC, Niri and Hyprland share a Wayland base with Mesa,
+XWayland, PipeWire, WirePlumber, SPK, Flatpak and the text installer,
+with the graphical installer available from the desktop menu.
 Niri starts XWayland through xwayland-satellite. The NVIDIA profiles
 add matching driver packages and their own Dracut inputs to COSMIC.
 Only live sessions start Install Silen automatically.
 
-Hyprland ships with the end-4 Quickshell desktop as the live default. The
-payload uses Silen packages for fonts, themes, Quickshell and the Python
-environment. Fresh Hyprland keeps a separate minimal configuration.
-Optional end-4 features without Silen packages, such as EasyEffects,
-GeoClue, Bluetooth management, OCR, screen recording and video wallpapers,
-are disabled or show a clear message instead of blocking startup.
+Hyprland uses a clean default configuration with Kitty, Fuzzel, Yambar,
+Mako and Swaybg. The Qt greeter shares Quickshell with the other Wayland
+images. The Hyprland ISO contains no separate desktop shell.
